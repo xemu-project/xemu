@@ -3070,6 +3070,101 @@ static void tgen_extrh_i64_i32(TCGContext *s, TCGType t, TCGReg a0, TCGReg a1)
     tcg_out_shifti(s, SHIFT_SHR + P_REXW, a0, 32);
 }
 
+static void tcg_out_fp_arith_s(TCGContext *s, TCGReg a0, TCGReg a1,
+                               TCGReg a2, int op)
+{
+    TCGLabel *fast_cvt = gen_new_label();
+    TCGLabel *slow = gen_new_label();
+    TCGLabel *done = gen_new_label();
+    int sse_opc, x87_ext = 0;
+
+    switch (op) {
+    case TCG_FP_ARITH_ADD:
+        sse_opc = OPC_ADDSD;
+        x87_ext = 0;
+        break;
+    case TCG_FP_ARITH_SUB:
+        sse_opc = OPC_SUBSD;
+        x87_ext = 4;
+        break;
+    case TCG_FP_ARITH_MUL:
+        sse_opc = OPC_MULSD;
+        x87_ext = 1;
+        break;
+    case TCG_FP_ARITH_DIV:
+        sse_opc = OPC_DIVSD;
+        x87_ext = 6;
+        break;
+    case TCG_FP_ARITH_SQRT:
+        sse_opc = OPC_SQRTSD;
+        break;
+    default:
+        g_assert_not_reached();
+    }
+
+    if (op == TCG_FP_ARITH_SQRT) {
+        tcg_out_modrm(s, sse_opc, TCG_TMP_VEC, a1);
+    } else if (have_avx1) {
+        tcg_out_vex_modrm(s, sse_opc, TCG_TMP_VEC, a1, a2);
+    } else {
+        tcg_out_mov(s, TCG_TYPE_F64, TCG_TMP_VEC, a1);
+        tcg_out_modrm(s, sse_opc, TCG_TMP_VEC, a2);
+    }
+
+    /* Fast path unless exact 24-bit midpoint or outside normal f32 range. */
+    tcg_out_modrm_offset(s, OPC_MOVQ_WqVq, TCG_TMP_VEC, TCG_REG_ESP, 0);
+    tcg_out_modrm_offset(s, OPC_ARITH_EvIz, ARITH_AND, TCG_REG_ESP, 4);
+    tcg_out32(s, 0x7fffffff);
+    tcg_out_modrm_offset(s, OPC_ARITH_EvIb | P_REXW, ARITH_CMP, TCG_REG_ESP, 0);
+    tcg_out8(s, 0);
+    tcg_out_jxx(s, JCC_JE, fast_cvt, true);
+
+    tcg_out_modrm_offset(s, OPC_ARITH_EvIz, ARITH_SUB, TCG_REG_ESP, 4);
+    tcg_out32(s, 0x38100000);
+    tcg_out_modrm_offset(s, OPC_ARITH_EvIz, ARITH_CMP, TCG_REG_ESP, 4);
+    tcg_out32(s, 0x0fd00000);
+    tcg_out_jxx(s, JCC_JAE, slow, true);
+
+    tcg_out_modrm_offset(s, OPC_ARITH_EvIz, ARITH_AND, TCG_REG_ESP, 0);
+    tcg_out32(s, 0x1fffffff);
+    tcg_out_modrm_offset(s, OPC_ARITH_EvIz, ARITH_CMP, TCG_REG_ESP, 0);
+    tcg_out32(s, 0x10000000);
+    tcg_out_jxx(s, JCC_JE, slow, true);
+
+    tcg_out_label(s, fast_cvt);
+    tcg_out_modrm(s, OPC_CVTSD2SS, a0, TCG_TMP_VEC);
+    tcg_out_modrm(s, OPC_CVTSS2SD, a0, a0);
+    tcg_out_jxx(s, JCC_JMP, done, false);
+
+    /* Slow path: host x87 with PC=00 and current MXCSR rounding mode. */
+    tcg_out_label(s, slow);
+    tcg_out_st(s, TCG_TYPE_I64, TCG_REG_RAX, TCG_REG_ESP, 24);
+    tcg_out_modrm_offset(s, 0xd9, 7, TCG_REG_ESP, 0); /* fnstcw */
+    tcg_out_modrm_offset(s, OPC_LDMXCSR, 3, TCG_REG_ESP, 4); /* stmxcsr */
+    tcg_out_ld(s, TCG_TYPE_I32, TCG_REG_EAX, TCG_REG_ESP, 4);
+    tcg_out_shifti(s, SHIFT_SHR, TCG_REG_EAX, 3);
+    tgen_arithi(s, ARITH_AND, TCG_REG_EAX, 0x0c00, 0);
+    tgen_arithi(s, ARITH_OR, TCG_REG_EAX, 0x003f, 0);
+    tcg_out_modrm_offset(s, OPC_MOVL_EvGv | P_DATA16,
+                         TCG_REG_EAX, TCG_REG_ESP, 2);
+    tcg_out_modrm_offset(s, 0xd9, 5, TCG_REG_ESP, 2); /* fldcw */
+    tcg_out_modrm_offset(s, OPC_MOVQ_WqVq, a1, TCG_REG_ESP, 8);
+    tcg_out_modrm_offset(s, OPC_FLD_m64fp, 0, TCG_REG_ESP, 8);
+    if (op == TCG_FP_ARITH_SQRT) {
+        tcg_out8(s, 0xd9);
+        tcg_out8(s, 0xfa); /* fsqrt */
+    } else {
+        tcg_out_modrm_offset(s, OPC_MOVQ_WqVq, a2, TCG_REG_ESP, 16);
+        tcg_out_modrm_offset(s, 0xdc, x87_ext, TCG_REG_ESP, 16);
+    }
+    tcg_out_modrm_offset(s, OPC_FSTP_m64fp, 3, TCG_REG_ESP, 8);
+    tcg_out_modrm_offset(s, OPC_MOVQ_VqWq, a0, TCG_REG_ESP, 8);
+    tcg_out_modrm_offset(s, 0xd9, 5, TCG_REG_ESP, 0); /* fldcw */
+    tcg_out_ld(s, TCG_TYPE_I64, TCG_REG_RAX, TCG_REG_ESP, 24);
+
+    tcg_out_label(s, done);
+}
+
 static inline void tcg_out_op(TCGContext *s, TCGOpcode opc, TCGType type,
                               const TCGArg args[TCG_MAX_OP_ARGS],
                               const int const_args[TCG_MAX_OP_ARGS])
@@ -3236,6 +3331,9 @@ static inline void tcg_out_op(TCGContext *s, TCGOpcode opc, TCGType type,
         tcg_out_fld_xmm(s, a1, dp);
         tcg_out_fcos(s);
         tcg_out_fstp_xmm(s, a0, dp);
+        break;
+    case INDEX_op_fp_arith_s:
+        tcg_out_fp_arith_s(s, a0, a1, a2, args[3]);
         break;
     default:
         g_assert_not_reached();
@@ -4447,6 +4545,7 @@ tcg_target_op_def(TCGOpcode op, TCGType type, unsigned flags)
     case INDEX_op_add_f64:
     case INDEX_op_sub_f32:
     case INDEX_op_sub_f64:
+    case INDEX_op_fp_arith_s:
         return C_O1_I2(x, x, x);
     case INDEX_op_cvt32i_f32:
     case INDEX_op_cvt32i_f64:
