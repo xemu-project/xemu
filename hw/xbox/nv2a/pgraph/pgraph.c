@@ -224,7 +224,6 @@ void pgraph_init(NV2AState *d)
     qemu_mutex_init(&pg->renderer_lock);
     qemu_event_init(&pg->sync_complete, false);
     qemu_event_init(&pg->flush_complete, false);
-    qemu_cond_init(&pg->framebuffer_released);
     qemu_event_init(&pg->renderer_switch_complete, false);
     pg->renderer_switch_phase = PGRAPH_RENDERER_SWITCH_PHASE_IDLE;
 
@@ -380,13 +379,26 @@ int nv2a_get_framebuffer_surface(void)
     PGRAPHState *pg = &d->pgraph;
     int s = 0;
 
-    qemu_mutex_lock(&pg->renderer_lock);
     assert(!pg->framebuffer_in_use);
-    pg->framebuffer_in_use = true;
+    while (true) {
+        qatomic_set_mb(&pg->framebuffer_in_use, true);
+        if (qatomic_read(&pg->renderer_switch_phase) ==
+            PGRAPH_RENDERER_SWITCH_PHASE_IDLE) {
+            break;
+        }
+        nv2a_release_framebuffer_surface();
+        qemu_event_wait(&pg->renderer_switch_complete);
+    }
+
+    qemu_mutex_lock(&pg->renderer_lock);
     if (pg->renderer->ops.get_framebuffer_surface) {
         s = pg->renderer->ops.get_framebuffer_surface(d);
     }
     qemu_mutex_unlock(&pg->renderer_lock);
+
+    if (!s) {
+        nv2a_release_framebuffer_surface();
+    }
 
     return s;
 }
@@ -395,10 +407,14 @@ void nv2a_release_framebuffer_surface(void)
 {
     NV2AState *d = g_nv2a;
     PGRAPHState *pg = &d->pgraph;
-    qemu_mutex_lock(&pg->renderer_lock);
-    pg->framebuffer_in_use = false;
-    qemu_cond_broadcast(&pg->framebuffer_released);
-    qemu_mutex_unlock(&pg->renderer_lock);
+
+    qatomic_set_mb(&pg->framebuffer_in_use, false);
+    if (qatomic_read(&pg->renderer_switch_phase) ==
+        PGRAPH_RENDERER_SWITCH_PHASE_REQUESTED) {
+        qemu_mutex_lock(&d->pfifo.lock);
+        pfifo_kick(d);
+        qemu_mutex_unlock(&d->pfifo.lock);
+    }
 }
 
 void nv2a_set_surface_scale_factor(unsigned int scale)
@@ -3090,7 +3106,8 @@ static void do_wait_for_renderer_switch(CPUState *cpu, run_on_cpu_data data)
     NV2AState *d = (NV2AState *)data.host_ptr;
 
     qemu_mutex_lock(&d->pfifo.lock);
-    d->pgraph.renderer_switch_phase = PGRAPH_RENDERER_SWITCH_PHASE_CPU_WAITING;
+    qatomic_set(&d->pgraph.renderer_switch_phase,
+                PGRAPH_RENDERER_SWITCH_PHASE_CPU_WAITING);
     pfifo_kick(d);
     qemu_mutex_unlock(&d->pfifo.lock);
     qemu_event_wait(&d->pgraph.renderer_switch_complete);
@@ -3103,8 +3120,15 @@ void pgraph_process_pending(NV2AState *d)
 
     if (g_config.display.renderer != pg->renderer->type &&
         pg->renderer_switch_phase == PGRAPH_RENDERER_SWITCH_PHASE_IDLE) {
-        pg->renderer_switch_phase = PGRAPH_RENDERER_SWITCH_PHASE_STARTED;
         qemu_event_reset(&pg->renderer_switch_complete);
+        qatomic_set_mb(&pg->renderer_switch_phase,
+                       PGRAPH_RENDERER_SWITCH_PHASE_REQUESTED);
+    }
+
+    if (pg->renderer_switch_phase == PGRAPH_RENDERER_SWITCH_PHASE_REQUESTED &&
+        !qatomic_read(&pg->framebuffer_in_use)) {
+        qatomic_set(&pg->renderer_switch_phase,
+                    PGRAPH_RENDERER_SWITCH_PHASE_STARTED);
         async_safe_run_on_cpu(qemu_get_cpu(0), do_wait_for_renderer_switch,
                               RUN_ON_CPU_HOST_PTR(d));
     }
@@ -3125,10 +3149,6 @@ void pgraph_process_pending(NV2AState *d)
 
             qemu_mutex_unlock(&d->pfifo.lock);
             qemu_mutex_lock(&d->pgraph.lock);
-            while (pg->framebuffer_in_use) {
-                qemu_cond_wait(&d->pgraph.framebuffer_released,
-                               &d->pgraph.renderer_lock);
-            }
 
             if (pg->renderer->ops.finalize) {
                 pg->renderer->ops.finalize(d);
@@ -3141,7 +3161,8 @@ void pgraph_process_pending(NV2AState *d)
         qemu_mutex_unlock(&d->pgraph.lock);
         qemu_mutex_lock(&d->pfifo.lock);
 
-        pg->renderer_switch_phase = PGRAPH_RENDERER_SWITCH_PHASE_IDLE;
+        qatomic_set(&pg->renderer_switch_phase,
+                    PGRAPH_RENDERER_SWITCH_PHASE_IDLE);
         qemu_event_set(&pg->renderer_switch_complete);
     }
 }
