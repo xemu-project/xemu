@@ -1,3 +1,4 @@
+subdir('apu_vp')
 subdir('point_size')
 subdir('ptimer')
 subdir('swizzle')
