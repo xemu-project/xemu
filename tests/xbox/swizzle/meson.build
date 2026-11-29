@@ -13,5 +13,7 @@ test_nv2a_swizzle = executable(
   build_by_default: false,
 )
 
+# Only check correctness here; run the binary without --no-bench to benchmark.
 test('test-nv2a-swizzle', test_nv2a_swizzle,
+     args: ['--no-bench'],
      suite: ['xbox'])
