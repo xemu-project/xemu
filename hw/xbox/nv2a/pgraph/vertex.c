@@ -152,6 +152,18 @@ void pgraph_reset_draw_arrays(PGRAPHState *pg)
     pg->draw_arrays_prevent_connect = false;
 }
 
+/*
+ * The last vertex a DRAW_ARRAYS batch references: the end of the range
+ * submitted last. Ranges can arrive out of order, so this need not be the
+ * highest index the batch reads.
+ */
+unsigned int pgraph_get_draw_arrays_last_element(PGRAPHState *pg)
+{
+    assert(pg->draw_arrays_length > 0);
+    unsigned int last = pg->draw_arrays_length - 1;
+    return pg->draw_arrays_start[last] + pg->draw_arrays_count[last] - 1;
+}
+
 void pgraph_vsh_carryover_invalidate_cache(PGRAPHState *pg)
 {
     for (int i = 0; i < ARRAY_SIZE(pg->vsh_carry_cached_programs); ++i) {

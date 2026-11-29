@@ -246,6 +246,42 @@ static void test_vsh_carryover_empty_draw(void)
     g_free(pg);
 }
 
+/*
+ * Attributes carried over from a DRAW_ARRAYS batch come from the last vertex
+ * it draws, which is not the highest index when ranges are out of order.
+ */
+static void test_draw_arrays_last_element(void)
+{
+    PGRAPHState *pg = g_new0(PGRAPHState, 1);
+    pgraph_reset_draw_arrays(pg);
+
+    /* One range: its end. */
+    pg->draw_arrays_start[0] = 2;
+    pg->draw_arrays_count[0] = 6;
+    pg->draw_arrays_length = 1;
+    pg->draw_arrays_min_start = 2;
+    pg->draw_arrays_max_count = 8;
+    g_assert_cmpuint(pgraph_get_draw_arrays_last_element(pg), ==, 7);
+
+    /* Vertices 4-7, then 0-3: the draw ends at vertex 3. */
+    pg->draw_arrays_start[0] = 4;
+    pg->draw_arrays_count[0] = 4;
+    pg->draw_arrays_start[1] = 0;
+    pg->draw_arrays_count[1] = 4;
+    pg->draw_arrays_length = 2;
+    pg->draw_arrays_min_start = 0;
+    pg->draw_arrays_max_count = 8;
+    g_assert_cmpuint(pgraph_get_draw_arrays_last_element(pg), ==, 3);
+
+    /* A single-vertex range submitted last. */
+    pg->draw_arrays_start[2] = 5;
+    pg->draw_arrays_count[2] = 1;
+    pg->draw_arrays_length = 3;
+    g_assert_cmpuint(pgraph_get_draw_arrays_last_element(pg), ==, 5);
+
+    g_free(pg);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -263,6 +299,8 @@ int main(int argc, char **argv)
 
     g_test_add_func("/xbox/vsh_carryover/empty_draw",
                     test_vsh_carryover_empty_draw);
+    g_test_add_func("/xbox/vsh_carryover/draw_arrays_last_element",
+                    test_draw_arrays_last_element);
 
     return g_test_run();
 }
