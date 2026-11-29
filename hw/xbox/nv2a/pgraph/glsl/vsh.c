@@ -309,10 +309,9 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
             VSH_VERSION_XVS, (uint32_t *)state->programmable.program_data,
             state->programmable.program_length, header, body);
         if (!state->point_params_enable) {
-            mstring_append_fmt(body, "  oPts.x = %f * %d;\n",
+            mstring_append_fmt(body, "  oPts.x = %f;\n",
                                state->point_size <= 0.f ? 1.f :
-                                                          state->point_size,
-                               state->surface_scale_factor);
+                                                          state->point_size);
         }
     }
 
@@ -402,19 +401,19 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
     }
 
     mstring_append(body, "\n"
-                   "  vtxD0 = clamp(NaNToOne(oD0), 0.0, 1.0);\n"
-                   "  vtxB0 = clamp(NaNToOne(oB0), 0.0, 1.0);\n"
-                   "  vtxFog = oFog.x;\n"
-                   "  vtxT0 = oT0;\n"
-                   "  vtxT1 = oT1;\n"
-                   "  vtxT2 = oT2;\n"
-                   "  vtxT3 = oT3;\n"
-                   "  vtxPos0 = vtxPos;\n"
-                   "  vtxPos1 = vtxPos;\n"
-                   "  vtxPos2 = vtxPos;\n"
-                   "  triMZ = 0.0;\n"
-                   "  gl_PointSize = oPts.x;\n"
-    );
+                         "  vtxD0 = clamp(NaNToOne(oD0), 0.0, 1.0);\n"
+                         "  vtxB0 = clamp(NaNToOne(oB0), 0.0, 1.0);\n"
+                         "  vtxFog = oFog.x;\n"
+                         "  vtxT0 = oT0;\n"
+                         "  vtxT1 = oT1;\n"
+                         "  vtxT2 = oT2;\n"
+                         "  vtxT3 = oT3;\n"
+                         "  vtxPos0 = vtxPos;\n"
+                         "  vtxPos1 = vtxPos;\n"
+                         "  vtxPos2 = vtxPos;\n"
+                         "  triMZ = 0.0;\n");
+    mstring_append_fmt(body, "  gl_PointSize = oPts.x * %u;\n",
+                       state->surface_scale_factor);
 
     if (state->specular_enable) {
         mstring_append(body,
