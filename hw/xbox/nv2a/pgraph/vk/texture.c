@@ -1400,8 +1400,7 @@ static bool check_textures_dirty(PGRAPHState *pg)
         if (!r->texture_bindings[i] || pg->texture_dirty[i]) {
             return true;
         }
-        /* A stage bound to the dummy texture that is enabled now needs
-         * its real texture. */
+
         if (r->texture_bindings[i] == &r->dummy_texture &&
             pgraph_is_texture_enabled(pg, i)) {
             return true;
