@@ -184,6 +184,7 @@ static PGRAPHRenderer pgraph_null_renderer = {
         .pre_shutdown_wait = pgraph_null_pre_shutdown_wait,
         .process_pending = pgraph_null_process_pending,
         .process_pending_reports = pgraph_null_process_pending_reports,
+        .flush_pending_reports = pgraph_null_process_pending_reports,
         .surface_update = pgraph_null_surface_update,
         .get_framebuffer_surface = pgraph_null_get_framebuffer_surface,
     },

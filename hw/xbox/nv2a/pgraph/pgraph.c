@@ -1037,7 +1037,7 @@ DEF_METHOD(NV097, SET_CONTEXT_DMA_SEMAPHORE)
 
 DEF_METHOD(NV097, SET_CONTEXT_DMA_REPORT)
 {
-    d->pgraph.renderer->ops.process_pending_reports(d);
+    d->pgraph.renderer->ops.flush_pending_reports(d);
 
     pg->dma_report = parameter;
 }
@@ -2857,6 +2857,8 @@ DEF_METHOD(NV097, SET_SEMAPHORE_OFFSET)
 DEF_METHOD(NV097, BACK_END_WRITE_SEMAPHORE_RELEASE)
 {
     d->pgraph.renderer->ops.surface_update(d, false, true, true);
+
+    d->pgraph.renderer->ops.flush_pending_reports(d);
 
     //qemu_mutex_unlock(&d->pgraph.lock);
     //bql_lock();

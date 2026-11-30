@@ -569,6 +569,7 @@ void pgraph_vk_finalize_reports(PGRAPHState *pg);
 void pgraph_vk_clear_report_value(NV2AState *d);
 void pgraph_vk_get_report(NV2AState *d, uint32_t parameter);
 void pgraph_vk_process_pending_reports(NV2AState *d);
+void pgraph_vk_flush_pending_reports(NV2AState *d);
 void pgraph_vk_process_pending_reports_internal(NV2AState *d);
 
 typedef enum FinishReason {
