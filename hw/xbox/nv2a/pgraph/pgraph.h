@@ -318,6 +318,19 @@ static inline void pgraph_reg_w(PGRAPHState *pg, unsigned int r, uint32_t v)
     pg->regs_[r] = v;
 }
 
+static inline void pgraph_set_point_size(PGRAPHState *pg, uint32_t parameter)
+{
+    if (pg->primitive_mode != NV097_SET_BEGIN_END_OP_END) {
+        return;
+    }
+
+    if (parameter > NV097_SET_POINT_SIZE_V_MAX) {
+        return;
+    }
+
+    pgraph_reg_w(pg, NV_PGRAPH_POINTSIZE, parameter);
+}
+
 void pgraph_clear_dirty_reg_map(PGRAPHState *pg);
 
 static inline bool pgraph_is_reg_dirty(PGRAPHState *pg, unsigned int reg)

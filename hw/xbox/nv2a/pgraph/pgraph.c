@@ -1751,11 +1751,7 @@ DEF_METHOD_INC(NV097, SET_TEXTURE_MATRIX_ENABLE)
 
 DEF_METHOD(NV097, SET_POINT_SIZE)
 {
-    if (parameter > NV097_SET_POINT_SIZE_V_MAX) {
-        return;
-    }
-
-    pgraph_reg_w(pg, NV_PGRAPH_POINTSIZE, parameter);
+    pgraph_set_point_size(pg, parameter);
 }
 
 DEF_METHOD_INC(NV097, SET_PROJECTION_MATRIX)
