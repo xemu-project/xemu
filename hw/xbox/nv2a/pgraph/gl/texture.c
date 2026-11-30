@@ -109,7 +109,7 @@ static bool check_texture_possibly_dirty(NV2AState *d,
 
 static void apply_texture_parameters(PGRAPHGLState *r,
                                      TextureBinding *binding,
-                                     const BasicColorFormatInfo *f,
+                                     unsigned int color_format,
                                      unsigned int dimensionality,
                                      unsigned int filter,
                                      unsigned int address,
@@ -117,6 +117,7 @@ static void apply_texture_parameters(PGRAPHGLState *r,
                                      uint32_t border_color,
                                      uint32_t max_anisotropy)
 {
+    const BasicColorFormatInfo *f = &kelvin_color_format_info_map[color_format];
     unsigned int min_filter = GET_MASK(filter, NV_PGRAPH_TEXFILTER0_MIN);
     unsigned int mag_filter = GET_MASK(filter, NV_PGRAPH_TEXFILTER0_MAG);
     unsigned int lod_bias =
@@ -192,7 +193,9 @@ static void apply_texture_parameters(PGRAPHGLState *r,
         if (!binding->border_color_set || binding->border_color != border_color) {
             /* FIXME: Color channels might be wrong order */
             GLfloat gl_border_color[4];
-            pgraph_argb_pack32_to_rgba_float(border_color, gl_border_color);
+            pgraph_texture_border_color_to_rgba_float(color_format,
+                                                      border_color,
+                                                      gl_border_color);
             glTexParameterfv(binding->gl_target, GL_TEXTURE_BORDER_COLOR,
                              gl_border_color);
 
@@ -284,7 +287,7 @@ void pgraph_gl_bind_textures(NV2AState *d)
                               r->texture_binding[i]->gl_texture);
                 apply_texture_parameters(r,
                                          r->texture_binding[i],
-                                         &kelvin_color_format_info_map[state.color_format],
+                                         state.color_format,
                                          state.dimensionality,
                                          filter,
                                          address,
@@ -388,7 +391,7 @@ void pgraph_gl_bind_textures(NV2AState *d)
 
         apply_texture_parameters(r,
                                  binding,
-                                 &kelvin_color_format_info_map[state.color_format],
+                                 state.color_format,
                                  state.dimensionality,
                                  filter,
                                  address,

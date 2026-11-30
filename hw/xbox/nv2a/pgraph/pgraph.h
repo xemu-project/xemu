@@ -431,6 +431,26 @@ static inline void pgraph_argb_pack32_to_rgba_float(uint32_t argb, float *rgba)
     rgba[3] = ((argb >> 24) & 0xFF) / 255.0f; /* alpha */
 }
 
+static inline void pgraph_texture_border_color_to_rgba_float(
+    unsigned int color_format, uint32_t argb, float *rgba)
+{
+    switch (color_format) {
+    case NV097_SET_TEXTURE_FORMAT_COLOR_SZ_YB_16_YA_16:
+    case NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_YB16YA16: {
+        uint32_t ya = argb & 0xFFFF;
+        uint32_t yb = argb >> 16;
+        rgba[0] = ya / 65535.0f;
+        rgba[1] = yb / 65535.0f;
+        rgba[2] = 0.0f;
+        rgba[3] = 1.0f;
+        break;
+    }
+    default:
+        pgraph_argb_pack32_to_rgba_float(argb, rgba);
+        break;
+    }
+}
+
 void pgraph_write_zpass_pixel_cnt_report(NV2AState *d, uint32_t parameter, uint32_t result);
 
 #endif
