@@ -13,9 +13,16 @@ endif
 if host_os == 'windows'
   msgfmt = find_program('msgfmt', required: get_option('gettext'))
   if msgfmt.found()
+    catalogs = []
+    foreach line : fs.read('LINGUAS').split('\n')
+      foreach language : line.split('#')[0].split()
+        catalogs += files(language + '.po')
+      endforeach
+    endforeach
+
     embedded_catalog = custom_target(
       'xemu embedded translation catalogs',
-      input: fs.glob('*.po'),
+      input: catalogs,
       output: 'xemu-embedded-catalogs.cc',
       command: [python, files('../scripts/embed-mo-catalog.py'), msgfmt,
                 '@INPUT@', '@OUTPUT@'])
