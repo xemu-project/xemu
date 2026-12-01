@@ -429,7 +429,7 @@ static void surface_access_callback(void *opaque, MemoryRegion *mr, hwaddr addr,
     qemu_mutex_lock(&d->pgraph.lock);
 
     PGRAPHGLState *r = d->pgraph.gl_renderer_state;
-    if (!r) {
+    if (!r || d->pgraph.renderer->type != CONFIG_DISPLAY_RENDERER_OPENGL) {
         qemu_mutex_unlock(&d->pgraph.lock);
         return;
     }

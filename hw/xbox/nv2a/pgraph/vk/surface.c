@@ -28,6 +28,7 @@
 #include "qemu/compiler.h"
 #include "ui/xemu-settings.h"
 #include "renderer.h"
+#include "../../../../../build/xemu-config.h"
 
 const int num_invalid_surfaces_to_keep = 10;  // FIXME: Make automatic
 const int max_surface_frame_time_delta = 5;
@@ -569,7 +570,7 @@ static void surface_access_callback(void *opaque, MemoryRegion *mr, hwaddr addr,
     qemu_mutex_lock(&d->pgraph.lock);
 
     PGRAPHVkState *r = d->pgraph.vk_renderer_state;
-    if (!r) {
+    if (!r || d->pgraph.renderer->type != CONFIG_DISPLAY_RENDERER_VULKAN) {
         qemu_mutex_unlock(&d->pgraph.lock);
         return;
     }
