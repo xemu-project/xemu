@@ -231,7 +231,6 @@ void pgraph_init(NV2AState *d)
     pg->frame_time = 0;
     pg->draw_time = 0;
 
-    pg->material_alpha = 0.0f;
 
     {
         const float pf_1_l = 0.0f;
@@ -1123,6 +1122,14 @@ DEF_METHOD(NV097, SET_COLOR_MATERIAL)
              (parameter >> 4) & 3);
     PG_SET_MASK(NV_PGRAPH_CSV0_C, NV_PGRAPH_CSV0_C_SPECULAR,
              (parameter >> 6) & 3);
+    PG_SET_MASK(NV_PGRAPH_CSV0_C, NV_PGRAPH_CSV0_C_BACK_EMISSION,
+                (parameter >> 8) & 3);
+    PG_SET_MASK(NV_PGRAPH_CSV0_C, NV_PGRAPH_CSV0_C_BACK_AMBIENT,
+                (parameter >> 10) & 3);
+    PG_SET_MASK(NV_PGRAPH_CSV0_C, NV_PGRAPH_CSV0_C_BACK_DIFFUSE,
+                (parameter >> 12) & 3);
+    PG_SET_MASK(NV_PGRAPH_CSV0_C, NV_PGRAPH_CSV0_C_BACK_SPECULAR,
+                (parameter >> 14) & 3);
 }
 
 DEF_METHOD(NV097, SET_FOG_MODE)
@@ -1663,7 +1670,8 @@ DEF_METHOD_INC(NV097, SET_MATERIAL_EMISSION)
 
 DEF_METHOD(NV097, SET_MATERIAL_ALPHA)
 {
-    pg->material_alpha = *(float*)&parameter;
+    pg->ltctxa[NV_IGRAPH_XF_LTCTXA_CM_COL][3] = parameter;
+    pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_CM_COL] = true;
 }
 
 DEF_METHOD(NV097, SET_SPECULAR_ENABLE)
@@ -1674,6 +1682,14 @@ DEF_METHOD(NV097, SET_SPECULAR_ENABLE)
 DEF_METHOD(NV097, SET_LIGHT_ENABLE_MASK)
 {
     PG_SET_MASK(NV_PGRAPH_CSV0_D, NV_PGRAPH_CSV0_D_LIGHTS, parameter);
+}
+
+DEF_METHOD(NV097, SET_LIGHT_TWO_SIDE_ENABLE)
+{
+    PG_SET_MASK(NV_PGRAPH_CSV0_C, NV_PGRAPH_CSV0_C_LIGHT_TWO_SIDE_ENABLE,
+                parameter);
+    PG_SET_MASK(NV_PGRAPH_SETUPRASTER,
+                NV_PGRAPH_SETUPRASTER_LIGHT_TWO_SIDE_ENABLE, parameter);
 }
 
 static unsigned int kelvin_map_texgen(uint32_t parameter, unsigned int channel)
@@ -1850,6 +1866,26 @@ DEF_METHOD_INC(NV097, SET_SCENE_AMBIENT_COLOR)
     // ??
     pg->ltctxa[NV_IGRAPH_XF_LTCTXA_FR_AMB][slot] = parameter;
     pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_FR_AMB] = true;
+}
+
+DEF_METHOD_INC(NV097, SET_BACK_SCENE_AMBIENT_COLOR)
+{
+    int slot = (method - NV097_SET_BACK_SCENE_AMBIENT_COLOR) / 4;
+    pg->ltctxa[NV_IGRAPH_XF_LTCTXA_BR_AMB][slot] = parameter;
+    pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_BR_AMB] = true;
+}
+
+DEF_METHOD(NV097, SET_BACK_MATERIAL_ALPHA)
+{
+    pg->ltctxa[NV_IGRAPH_XF_LTCTXA_BCM_COL][3] = parameter;
+    pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_BCM_COL] = true;
+}
+
+DEF_METHOD_INC(NV097, SET_BACK_MATERIAL_EMISSION)
+{
+    int slot = (method - NV097_SET_BACK_MATERIAL_EMISSION) / 4;
+    pg->ltctxa[NV_IGRAPH_XF_LTCTXA_BCM_COL][slot] = parameter;
+    pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_BCM_COL] = true;
 }
 
 DEF_METHOD_INC(NV097, SET_VIEWPORT_OFFSET)
