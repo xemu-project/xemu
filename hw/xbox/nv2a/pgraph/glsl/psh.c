@@ -85,6 +85,9 @@ void pgraph_glsl_set_psh_state(PGRAPHState *pg, PshState *state)
     state->window_clip_exclusive = pgraph_reg_r(pg, NV_PGRAPH_SETUPRASTER) &
                                    NV_PGRAPH_SETUPRASTER_WINDOWCLIPTYPE;
     state->combiner_control = pgraph_reg_r(pg, NV_PGRAPH_COMBINECTL);
+    state->light_two_side =
+        GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_SETUPRASTER),
+                 NV_PGRAPH_SETUPRASTER_LIGHT_TWO_SIDE_ENABLE);
     state->shader_stage_program = pgraph_reg_r(pg, NV_PGRAPH_SHADERPROG);
     state->other_stage_input = pgraph_reg_r(pg, NV_PGRAPH_SHADERCTL);
     state->final_inputs_0 = pgraph_reg_r(pg, NV_PGRAPH_COMBINESPECFOG0);
@@ -1088,8 +1091,17 @@ static MString* psh_convert(struct PixelShader *ps)
     }
 
     MString *vars = mstring_new();
-    mstring_append(vars, "vec4 pD0 = vtxD0;\n");
-    mstring_append(vars, "vec4 pD1 = vtxD1;\n");
+    if (ps->state->light_two_side) {
+        /* FIXME: gl_FrontFacing is always true for the line and point
+         * primitives emitted by the geometry shader for POLY_MODE_LINE and
+         * POLY_MODE_POINT, so back facing polygons drawn in those modes get the
+         * front colors. See the matching culling TODO in geom.c. */
+        mstring_append(vars, "vec4 pD0 = gl_FrontFacing ? vtxD0 : vtxB0;\n"
+                             "vec4 pD1 = gl_FrontFacing ? vtxD1 : vtxB1;\n");
+    } else {
+        mstring_append(vars, "vec4 pD0 = vtxD0;\n");
+        mstring_append(vars, "vec4 pD1 = vtxD1;\n");
+    }
     mstring_append(vars, "vec4 pB0 = vtxB0;\n");
     mstring_append(vars, "vec4 pB1 = vtxB1;\n");
     mstring_append(vars, "vec4 pFog = vec4(fogColor.rgb, clamp(vtxFog, 0.0, 1.0));\n");
