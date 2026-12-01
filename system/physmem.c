@@ -3873,11 +3873,14 @@ void *address_space_map(AddressSpace *as,
 
 #ifdef XBOX
     bool direct_access = memory_access_is_direct(mr, is_write, attrs);
+    hwaddr direct_len = 0;
     if (direct_access) {
+        direct_len = flatview_extend_translation(fv, addr, len, mr, xlat, l,
+                                                 is_write, attrs);
         CPUState *cpu = qemu_get_cpu(0);
         ram_addr_t ram_addr = xlat + memory_region_get_ram_addr(mr);
         int callback_guarded =
-            mem_access_callback_address_matches(cpu, ram_addr, l);
+            mem_access_callback_address_matches(cpu, ram_addr, direct_len);
         direct_access =
             (callback_guarded & (is_write ? BP_MEM_WRITE : BP_MEM_READ)) == 0;
     }
@@ -3921,8 +3924,12 @@ void *address_space_map(AddressSpace *as,
     }
 
     memory_region_ref(mr);
+#ifdef XBOX
+    *plen = direct_len;
+#else
     *plen = flatview_extend_translation(fv, addr, len, mr, xlat,
                                         l, is_write, attrs);
+#endif
     fuzz_dma_read_cb(addr, *plen, mr);
     return qemu_ram_ptr_length(mr->ram_block, xlat, plen, true, is_write);
 }
