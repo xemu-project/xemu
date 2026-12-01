@@ -35,9 +35,17 @@ To produce high-quality, easily reviewable pull requests, agents must observe th
 
 ## 4. Verification & Testing
 
-- **Compilation**: Verify that all modified files compile without warnings or errors.
+- **Compilation**: Verify that all modified files compile without warnings or errors on all CI-supported hosts. This may require running actions in a development fork.
 - **Emulation Accuracy**: Do not hallucinate register definitions, bitfields, or hardware behaviors. Cross-reference existing implementations under `hw/xbox/` or verified hardware documentation.
 - **Test Coverage & Parity**: Whenever altering hardware emulation (NV2A, APU/DSP, MCPX, memory controller, etc.), provide or suggest a test XBE that can be run on both bare-metal Xbox hardware and xemu to validate behavior.
+
+### Graphics verification
+
+- Utilize the [nxdk_pgraph_tests](https://github.com/abaire/nxdk_pgraph_tests) to verify emulated behavior against hardware.
+   - Expected hardware results are in [nxdk_pgraph_tests_golden_results](https://github.com/abaire/nxdk_pgraph_tests_golden_results).
+   - Current xemu release results are in [xemu-nxdk_pgraph_tests_results](https://github.com/xemu-project/xemu-nxdk_pgraph_tests_results).
+   - You may use [xemu-dev_pgraph_test_results](https://github.com/abaire/xemu-dev_pgraph_test_results) to produce a full diff against your changes.
+- If the nxdk_pgraph_tests suite does not contain tests appropriate for your fix, please strongly consider contributing new tests to cover the behavior.
 
 ---
 

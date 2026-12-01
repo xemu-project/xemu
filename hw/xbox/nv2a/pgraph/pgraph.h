@@ -205,8 +205,6 @@ typedef struct PGRAPHState {
     uint32_t ltc1[NV2A_LTC1_COUNT][4];
     bool ltc1_dirty[NV2A_LTC1_COUNT];
 
-    float material_alpha;
-
     // should figure out where these are in lighting context
     float light_infinite_half_vector[NV2A_MAX_LIGHTS][3];
     float light_infinite_direction[NV2A_MAX_LIGHTS][3];
@@ -316,6 +314,19 @@ static inline void pgraph_reg_w(PGRAPHState *pg, unsigned int r, uint32_t v)
         bitmap_set(pg->regs_dirty, r / sizeof(uint32_t), 1);
     }
     pg->regs_[r] = v;
+}
+
+static inline void pgraph_set_point_size(PGRAPHState *pg, uint32_t parameter)
+{
+    if (pg->primitive_mode != NV097_SET_BEGIN_END_OP_END) {
+        return;
+    }
+
+    if (parameter > NV097_SET_POINT_SIZE_V_MAX) {
+        return;
+    }
+
+    pgraph_reg_w(pg, NV_PGRAPH_POINTSIZE, parameter);
 }
 
 void pgraph_clear_dirty_reg_map(PGRAPHState *pg);
