@@ -16,7 +16,7 @@ WORK_DIR="$PROJECT_DIR/build/android-apk"
 APK_UNSIGNED="$WORK_DIR/xemu-unsigned.apk"
 APK_ALIGNED="$WORK_DIR/xemu-aligned.apk"
 APK_SIGNED="$OUT_DIR/xemu-debug.apk"
-KEYSTORE="$WORK_DIR/debug.keystore"
+KEYSTORE="$OUT_DIR/debug.keystore"
 
 LIBXEMU="$PROJECT_DIR/build/libxemu.so"
 LIBCXX="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
@@ -85,10 +85,12 @@ echo ">>> Aligning APK to 16KB page boundaries (zipalign -P 16)"
 "$BUILD_TOOLS/zipalign" -f -P 16 4 "$APK_UNSIGNED" "$APK_ALIGNED"
 
 echo ">>> Signing debug APK with apksigner"
-keytool -genkeypair -v -keystore "$KEYSTORE" \
-  -storepass android -keypass android -alias androiddebugkey \
-  -keyalg RSA -keysize 2048 -validity 10000 \
-  -dname "CN=xemu Debug,O=xemu,C=US" >/dev/null 2>&1
+if [[ ! -f "$KEYSTORE" ]]; then
+  keytool -genkeypair -v -keystore "$KEYSTORE" \
+    -storepass android -keypass android -alias androiddebugkey \
+    -keyalg RSA -keysize 2048 -validity 10000 \
+    -dname "CN=xemu Debug,O=xemu,C=US" >/dev/null 2>&1
+fi
 
 "$BUILD_TOOLS/apksigner" sign \
   --ks "$KEYSTORE" \

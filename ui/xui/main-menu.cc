@@ -122,8 +122,10 @@ void MainMenuInputView::Draw()
     float xmu_w = 256, xmu_h = 256;
 
     // Setup rendering to fbo for controller and port images
+#ifdef CONFIG_OPENGL
     controller_fbo->Target();
     ImTextureID id = (ImTextureID)(intptr_t)controller_fbo->Texture();
+#endif
 
     //
     // Render buttons with icons of the Xbox style port sockets with
@@ -159,12 +161,21 @@ void MainMenuInputView::Draw()
                               is_selected ? color_active : color_inactive);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
                             g_viewport_mgr.Scale(ImVec2(port_padding, port_padding)));
+#ifdef CONFIG_OPENGL
         bool activated = ImGui::ImageButton(
             "port_image_button",
             id,
             ImVec2(b_w * g_viewport_mgr.m_scale, b_h * g_viewport_mgr.m_scale),
             ImVec2(x / t_w, (b_y + b_h) / t_h),
             ImVec2((x + b_w) / t_w, b_y / t_h));
+#else
+        (void)x;
+        char port_label[16];
+        snprintf(port_label, sizeof(port_label), "Port %d", i + 1);
+        bool activated = ImGui::Button(
+            port_label,
+            ImVec2(b_w * g_viewport_mgr.m_scale, 36 * g_viewport_mgr.m_scale));
+#endif
         ImGui::PopStyleVar();
         ImGui::PopStyleColor();
 
@@ -344,10 +355,14 @@ void MainMenuInputView::Draw()
         ImGui::GetCursorPosX() +
         (int)((ImGui::GetColumnWidth() - controller_display_size.x) / 2.0));
 
+#ifdef CONFIG_OPENGL
     ImGui::Image(id,
         controller_display_size,
         ImVec2(0, controller_height/t_h),
         ImVec2(controller_width/t_w, 0));
+#else
+    ImGui::Dummy(ImVec2(controller_display_size.x, 36 * g_viewport_mgr.m_scale));
+#endif
     ImVec2 pos = ImGui::GetCursorPos();
     if (!device_selected) {
         const char *msg = "Please select an available input device";
@@ -357,7 +372,9 @@ void MainMenuInputView::Draw()
         ImGui::Text("%s", msg);
     }
 
+#ifdef CONFIG_OPENGL
     controller_fbo->Restore();
+#endif
 
     ImGui::PopFont();
     ImGui::SetCursorPos(pos);
@@ -371,8 +388,10 @@ void MainMenuInputView::Draw()
                             g_viewport_mgr.Scale(ImVec2(0, 12)));
         ImGui::Columns(2, "mixed", false);
 
+#ifdef CONFIG_OPENGL
         xmu_fbo->Target();
         id = (ImTextureID)(intptr_t)xmu_fbo->Texture();
+#endif
 
         static const SDL_DialogFileFilter img_file_filters[] = {
             { ".img Files", "img" },
@@ -475,8 +494,10 @@ void MainMenuInputView::Draw()
                     (int)((ImGui::GetColumnWidth() - xmu_display_size.x) /
                           2.0));
 
+#ifdef CONFIG_OPENGL
                 ImGui::Image(id, xmu_display_size, ImVec2(0.5f * i, 1),
                              ImVec2(0.5f * (i + 1), 0));
+#endif
 
                 // Button to generate a new XMU
                 ImGui::PushID(i);
@@ -514,7 +535,9 @@ void MainMenuInputView::Draw()
             ImGui::NextColumn();
         }
 
+#ifdef CONFIG_OPENGL
         xmu_fbo->Restore();
+#endif
 
         ImGui::PopStyleVar(); // ItemSpacing
         ImGui::Columns(1);
@@ -1224,7 +1247,13 @@ bool MainMenuSnapshotsView::BigSnapshotButton(QEMUSnapshotInfo *snapshot,
                thumbnail_min.y + (thumbnail_size.y - scaled_height) / 2);
     ImVec2 img_max =
         ImVec2(img_min.x + scaled_width, img_min.y + scaled_height);
+#ifdef CONFIG_OPENGL
     draw_list->AddImage((ImTextureID)(uint64_t)thumbnail, img_min, img_max);
+#else
+    (void)thumbnail;
+    (void)img_min;
+    (void)img_max;
+#endif
 
     // Snapshot title
     ImGui::PushFont(g_font_mgr.m_menu_font_medium);

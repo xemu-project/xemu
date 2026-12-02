@@ -526,6 +526,16 @@ void HelpMarker(const char* desc)
 
 void Logo()
 {
+#ifndef CONFIG_OPENGL
+    ImGui::PushFont(g_font_mgr.m_menu_font);
+    const char *title = "xemu";
+    ImVec2 text_size = ImGui::CalcTextSize(title);
+    ImGui::SetCursorPosX((ImGui::GetWindowWidth() - text_size.x) / 2.0f);
+    ImGui::TextColored(ImVec4(0.28f, 0.71f, 0.25f, 1.0f), "%s", title);
+    ImGui::PopFont();
+    ImGui::Dummy(ImVec2(0, 8 * g_viewport_mgr.m_scale));
+    return;
+#else
     ImGui::SetCursorPosY(ImGui::GetCursorPosY()-25*g_viewport_mgr.m_scale);
     ImGui::SetCursorPosX((ImGui::GetWindowWidth()-256*g_viewport_mgr.m_scale)/2);
 
@@ -563,4 +573,5 @@ void Logo()
 
     RenderLogo(now - time_start + offset);
     logo_fbo->Restore();
+#endif
 }
