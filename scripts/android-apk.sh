@@ -49,10 +49,11 @@ sed 's/<manifest /<manifest package="app.xemu.xemu" /' \
   -o "$APK_UNSIGNED" \
   "$RES_ZIP"
 
-echo ">>> Compiling XemuActivity.java & TouchGamepadOverlay.java"
+echo ">>> Compiling LauncherActivity, XemuActivity & TouchGamepadOverlay"
 javac -source 17 -target 17 \
   -classpath "$PLATFORM_JAR:$SDL3_JAR" \
   -d "$WORK_DIR/classes" \
+  "$PROJECT_DIR/android/app/src/main/java/app/xemu/xemu/LauncherActivity.java" \
   "$PROJECT_DIR/android/app/src/main/java/app/xemu/xemu/XemuActivity.java" \
   "$PROJECT_DIR/android/app/src/main/java/app/xemu/xemu/TouchGamepadOverlay.java"
 
