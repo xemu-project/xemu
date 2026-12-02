@@ -1,9 +1,14 @@
 package app.xemu.xemu;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -14,24 +19,32 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.libsdl.app.SDLActivity;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Main Android Activity for xemu.
  *
- * Extends SDL3's SDLActivity, loads libxemu.so, bridges Android SAF
- * (ACTION_OPEN_DOCUMENT) file picking into xemu's ImGui file dialogs, and
- * hosts a toggleable virtual Xbox touch gamepad overlay that automatically
- * hides when a physical Bluetooth/USB controller is attached.
+ * Extends SDL3's SDLActivity, loads libxemu.so (resolving uncompressed
+ * 16KB-aligned libs directly from the APK), bridges Android SAF file picking,
+ * hosts a toggleable virtual Xbox touch gamepad overlay, and provides a
+ * built-in crash & log viewer with Copy/Share support.
  */
 public class XemuActivity extends SDLActivity {
     private static final String TAG = "XemuActivity";
@@ -41,7 +54,6 @@ public class XemuActivity extends SDLActivity {
     private final List<ParcelFileDescriptor> openSafFds = new ArrayList<>();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private TouchGamepadOverlay touchOverlay;
-    private TextView toggleButton;
     private boolean userForcedOverlay = false;
     private boolean overlayEnabled = true;
 
@@ -60,7 +72,9 @@ public class XemuActivity extends SDLActivity {
 
     @Override
     protected String getMainSharedObject() {
-        return getContext().getApplicationInfo().nativeLibraryDir + "/libxemu.so";
+        // Use basename only so Android's linker namespace resolves libxemu.so
+        // directly from the APK when extractNativeLibs="false" (16KB alignment).
+        return "libxemu.so";
     }
 
     @Override
@@ -75,6 +89,7 @@ public class XemuActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        installJavaCrashHandler();
         super.onCreate(savedInstanceState);
 
         File extFiles = getExternalFilesDir(null);
@@ -83,8 +98,9 @@ public class XemuActivity extends SDLActivity {
             extFiles.mkdirs();
         }
 
-        setupTouchGamepadOverlay();
+        setupOverlays();
         scheduleControllerPoll();
+        checkPreviousCrashLog();
     }
 
     @Override
@@ -100,7 +116,134 @@ public class XemuActivity extends SDLActivity {
         super.onDestroy();
     }
 
-    private void setupTouchGamepadOverlay() {
+    private File getLogDir() {
+        File dir = getExternalFilesDir(null);
+        return dir != null ? dir : getFilesDir();
+    }
+
+    private void installJavaCrashHandler() {
+        Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+            try {
+                StringWriter sw = new StringWriter();
+                throwable.printStackTrace(new PrintWriter(sw));
+                String report = "Java Uncaught Exception on thread " + thread.getName() + ":\n"
+                        + sw.toString();
+                File crashFile = new File(getLogDir(), "xemu-crash.log");
+                try (FileOutputStream out = new FileOutputStream(crashFile)) {
+                    out.write(report.getBytes(StandardCharsets.UTF_8));
+                }
+            } catch (Exception ignored) {
+            }
+            if (prev != null) {
+                prev.uncaughtException(thread, throwable);
+            }
+        });
+    }
+
+    private void checkPreviousCrashLog() {
+        File crashFile = new File(getLogDir(), "xemu-crash.log");
+        if (crashFile.exists() && crashFile.length() > 0) {
+            uiHandler.postDelayed(() -> showLogDialog(true), 400);
+        }
+    }
+
+    private String readTail(File f, int maxBytes) {
+        if (!f.exists() || f.length() == 0) {
+            return "";
+        }
+        try (FileInputStream in = new FileInputStream(f)) {
+            long len = f.length();
+            if (len > maxBytes) {
+                //noinspection ResultOfMethodCallIgnored
+                in.skip(len - maxBytes);
+            }
+            byte[] data = new byte[(int) Math.min(len, maxBytes)];
+            int n = in.read(data);
+            return n > 0 ? new String(data, 0, n, StandardCharsets.UTF_8) : "";
+        } catch (Exception e) {
+            return "(error reading " + f.getName() + ": " + e.getMessage() + ")";
+        }
+    }
+
+    private String collectDiagnosticsReport() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("=== xemu Android Diagnostics ===\n");
+        sb.append("Device: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\n");
+        sb.append("Android: ").append(Build.VERSION.RELEASE)
+                .append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
+        sb.append("ABIs: ").append(String.join(", ", Build.SUPPORTED_ABIS)).append("\n\n");
+
+        File crashFile = new File(getLogDir(), "xemu-crash.log");
+        if (crashFile.exists()) {
+            sb.append("=== Previous Crash (xemu-crash.log) ===\n");
+            sb.append(readTail(crashFile, 16384)).append("\n\n");
+        }
+
+        File lastLog = new File(getLogDir(), "xemu-last.log");
+        if (lastLog.exists()) {
+            sb.append("=== Native Log (xemu-last.log) ===\n");
+            sb.append(readTail(lastLog, 24576)).append("\n\n");
+        }
+
+        sb.append("=== Recent logcat (pid) ===\n");
+        try {
+            Process p = new ProcessBuilder("logcat", "-d", "-t", "120",
+                    "xemu:V", "xemu-vk:V", "SDL:V", "XemuActivity:V",
+                    "AndroidRuntime:E", "DEBUG:V", "*:W").start();
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    sb.append(line).append('\n');
+                }
+            }
+        } catch (Exception e) {
+            sb.append("(logcat unavailable: ").append(e.getMessage()).append(")\n");
+        }
+
+        return sb.toString();
+    }
+
+    private void showLogDialog(boolean fromCrash) {
+        String report = collectDiagnosticsReport();
+
+        TextView tv = new TextView(this);
+        tv.setText(report);
+        tv.setTextSize(11f);
+        tv.setTextIsSelectable(true);
+        tv.setPadding(24, 16, 24, 16);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(tv);
+
+        new AlertDialog.Builder(this)
+                .setTitle(fromCrash ? "xemu Crash Report" : "xemu Logs")
+                .setView(scroll)
+                .setPositiveButton("Copy & Share", (d, w) -> {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("xemu-log", report));
+                        Toast.makeText(this, "Log copied to clipboard", Toast.LENGTH_SHORT).show();
+                    }
+                    Intent share = new Intent(Intent.ACTION_SEND);
+                    share.setType("text/plain");
+                    share.putExtra(Intent.EXTRA_SUBJECT, "xemu Android Log");
+                    share.putExtra(Intent.EXTRA_TEXT, report);
+                    startActivity(Intent.createChooser(share, "Share xemu Log"));
+                })
+                .setNeutralButton("Clear Crash", (d, w) -> {
+                    File crashFile = new File(getLogDir(), "xemu-crash.log");
+                    if (crashFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        crashFile.delete();
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void setupOverlays() {
         ViewGroup content = findViewById(android.R.id.content);
         if (content == null) {
             return;
@@ -114,24 +257,41 @@ public class XemuActivity extends SDLActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT);
         content.addView(touchOverlay, overlayParams);
 
-        toggleButton = new TextView(this);
-        toggleButton.setText("PAD");
-        toggleButton.setTextSize(11f);
-        toggleButton.setTextColor(0xCCFFFFFF);
-        toggleButton.setBackgroundColor(0x55000000);
-        toggleButton.setPadding(18, 8, 18, 8);
-        toggleButton.setOnClickListener(v -> {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView logBtn = new TextView(this);
+        logBtn.setText("LOG");
+        logBtn.setTextSize(11f);
+        logBtn.setTextColor(0xCCFFFFFF);
+        logBtn.setBackgroundColor(0x55000000);
+        logBtn.setPadding(18, 8, 18, 8);
+        logBtn.setOnClickListener(v -> showLogDialog(false));
+        bar.addView(logBtn);
+
+        TextView padBtn = new TextView(this);
+        padBtn.setText("PAD");
+        padBtn.setTextSize(11f);
+        padBtn.setTextColor(0xCCFFFFFF);
+        padBtn.setBackgroundColor(0x55000000);
+        padBtn.setPadding(18, 8, 18, 8);
+        LinearLayout.LayoutParams padLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        padLp.setMargins(10, 0, 0, 0);
+        padBtn.setOnClickListener(v -> {
             userForcedOverlay = true;
             overlayEnabled = !overlayEnabled;
             touchOverlay.setVisibility(overlayEnabled ? View.VISIBLE : View.GONE);
         });
+        bar.addView(padBtn, padLp);
 
-        FrameLayout.LayoutParams btnParams = new FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams barParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.END);
-        btnParams.setMargins(0, 16, 16, 0);
-        content.addView(toggleButton, btnParams);
+        barParams.setMargins(0, 16, 16, 0);
+        content.addView(bar, barParams);
     }
 
     private void scheduleControllerPoll() {
@@ -188,13 +348,6 @@ public class XemuActivity extends SDLActivity {
         super.onActivityResult(requestCode, resultCode, data);
     }
 
-    /**
-     * Resolves an Android SAF content:// URI to a POSIX path usable by QEMU:
-     * - Small files (BIOS/MCPX/EEPROM, <= 16 MB) are copied into app-private
-     *   external storage so they persist cleanly across restarts.
-     * - Large files (.xiso / .qcow2) are opened via ParcelFileDescriptor and
-     *   exposed as /proc/self/fd/<fd> with zero-copy access.
-     */
     private String resolveSafUriToPosixPath(Uri uri) {
         String displayName = "picked_file.bin";
         long fileSize = -1;

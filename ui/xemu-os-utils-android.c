@@ -1,5 +1,6 @@
 /*
- * Android OS-specific Helpers, Logcat Redirection, SAF Picker & Touch Gamepad
+ * Android OS-specific Helpers, Logcat + File Logging, Crash Handler,
+ * SAF Picker & Virtual Touch Gamepad JNI
  *
  * Copyright (C) 2026 xemu contributors
  *
@@ -24,8 +25,10 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_system.h>
 #include <android/log.h>
+#include <fcntl.h>
 #include <jni.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -67,8 +70,53 @@ const char *xemu_get_os_info(void)
     return os_info;
 }
 
-/* Redirect stdout/stderr to Android logcat */
+/* Native crash handler + stdout/stderr tee to logcat and xemu-last.log */
 static int g_logcat_pipe[2] = { -1, -1 };
+static int g_log_file_fd = -1;
+static char g_crash_log_path[512] = { 0 };
+
+static void android_crash_signal_handler(int sig, siginfo_t *info, void *ucontext)
+{
+    (void)ucontext;
+    if (g_crash_log_path[0]) {
+        int fd = open(g_crash_log_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) {
+            char msg[256];
+            int len = snprintf(msg, sizeof(msg),
+                               "Native crash caught!\nSignal: %d\nCode: %d\nFault addr: %p\n",
+                               sig, info ? info->si_code : 0,
+                               info ? info->si_addr : NULL);
+            if (len > 0) {
+                ssize_t ignored = write(fd, msg, (size_t)len);
+                (void)ignored;
+            }
+            close(fd);
+        }
+    }
+    __android_log_print(ANDROID_LOG_FATAL, "xemu",
+                        "Native crash signal %d at %p", sig,
+                        info ? info->si_addr : NULL);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void install_crash_handlers(const char *log_dir)
+{
+    if (log_dir && log_dir[0]) {
+        snprintf(g_crash_log_path, sizeof(g_crash_log_path),
+                 "%s/xemu-crash.log", log_dir);
+    }
+
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = android_crash_signal_handler;
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGABRT, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    sigaction(SIGILL, &sa, NULL);
+    sigaction(SIGFPE, &sa, NULL);
+}
 
 static void *logcat_thread_fn(void *arg)
 {
@@ -76,10 +124,15 @@ static void *logcat_thread_fn(void *arg)
     char buf[1024];
     ssize_t n;
     while ((n = read(g_logcat_pipe[0], buf, sizeof(buf) - 1)) > 0) {
-        if (buf[n - 1] == '\n') {
-            n--;
+        if (g_log_file_fd >= 0) {
+            ssize_t ignored = write(g_log_file_fd, buf, (size_t)n);
+            (void)ignored;
         }
-        buf[n] = '\0';
+        ssize_t log_len = n;
+        if (buf[log_len - 1] == '\n') {
+            log_len--;
+        }
+        buf[log_len] = '\0';
         __android_log_write(ANDROID_LOG_INFO, "xemu", buf);
     }
     return NULL;
@@ -91,6 +144,18 @@ void xemu_android_redirect_stdio_to_logcat(void)
     if (started) {
         return;
     }
+
+    const char *ext_dir = SDL_GetAndroidExternalStoragePath();
+    if (!ext_dir || !ext_dir[0]) {
+        ext_dir = SDL_GetAndroidInternalStoragePath();
+    }
+    if (ext_dir && ext_dir[0]) {
+        char log_path[512];
+        snprintf(log_path, sizeof(log_path), "%s/xemu-last.log", ext_dir);
+        g_log_file_fd = open(log_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        install_crash_handlers(ext_dir);
+    }
+
     if (pipe(g_logcat_pipe) != 0) {
         return;
     }

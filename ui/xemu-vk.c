@@ -513,17 +513,39 @@ bool xemu_vk_init(SDL_Window *window)
         .pQueuePriorities = &queue_prio,
     };
 
-    const char *device_exts[] = {
-        VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+    uint32_t avail_ext_count = 0;
+    vkEnumerateDeviceExtensionProperties(g_vk.physical_device, NULL,
+                                         &avail_ext_count, NULL);
+    VkExtensionProperties *avail_exts =
+        avail_ext_count ? g_malloc_n(avail_ext_count, sizeof(*avail_exts)) : NULL;
+    if (avail_exts) {
+        vkEnumerateDeviceExtensionProperties(g_vk.physical_device, NULL,
+                                             &avail_ext_count, avail_exts);
+    }
+
+    const char *device_exts[3];
+    uint32_t device_ext_count = 0;
+    device_exts[device_ext_count++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+
+    const char *optional_exts[] = {
         VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
         VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
     };
+    for (uint32_t o = 0; o < ARRAY_SIZE(optional_exts); o++) {
+        for (uint32_t a = 0; a < avail_ext_count; a++) {
+            if (strcmp(avail_exts[a].extensionName, optional_exts[o]) == 0) {
+                device_exts[device_ext_count++] = optional_exts[o];
+                break;
+            }
+        }
+    }
+    g_free(avail_exts);
 
     VkDeviceCreateInfo dev_info = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
         .queueCreateInfoCount = 1,
         .pQueueCreateInfos = &queue_info,
-        .enabledExtensionCount = ARRAY_SIZE(device_exts),
+        .enabledExtensionCount = device_ext_count,
         .ppEnabledExtensionNames = device_exts,
     };
 
