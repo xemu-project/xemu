@@ -1078,7 +1078,7 @@ static void poll_events(struct xemu_console *scon)
 
 static void display_very_early_init(DisplayOptions *o)
 {
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
     /* SDL3 falls back to XWayland on compositors without fifo-v1 [1],
      * breaking HiDPI. Swap may block when occluded, but the BQL is released
      * before swap so emulation is unaffected.
