@@ -18,6 +18,9 @@
 //
 #include "font-manager.hh"
 #include "viewport-manager.hh"
+#ifndef CONFIG_OPENGL
+#include "../xemu-vk.h"
+#endif
 
 #include "data/Roboto-Medium.ttf.h"
 #include "data/RobotoCondensed-Regular.ttf.h"
@@ -103,6 +106,7 @@ void FontManager::Rebuild()
     ImGui_ImplOpenGL3_DestroyFontsTexture();
     ImGui_ImplOpenGL3_CreateFontsTexture();
 #else
+    xemu_vk_wait_idle();
     ImGui_ImplVulkan_DestroyFontsTexture();
     ImGui_ImplVulkan_CreateFontsTexture();
 #endif

@@ -1107,14 +1107,16 @@ bool xemu_vk_blit_nv2a_framebuffer(bool flip)
                 .tiling = g_vk.pending_nv2a.optimal_tiling
                               ? VK_IMAGE_TILING_OPTIMAL
                               : VK_IMAGE_TILING_LINEAR,
-                .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                         VK_IMAGE_USAGE_SAMPLED_BIT,
+                .usage = VK_IMAGE_USAGE_SAMPLED_BIT |
+                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                 .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
                 .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
             };
 
-            if (vkCreateImage(g_vk.device, &img_info, NULL, &g_vk.nv2a_image) ==
-                VK_SUCCESS) {
+            VkResult img_res =
+                vkCreateImage(g_vk.device, &img_info, NULL, &g_vk.nv2a_image);
+            if (img_res == VK_SUCCESS) {
                 VkMemoryRequirements mem_req;
                 vkGetImageMemoryRequirements(g_vk.device, g_vk.nv2a_image,
                                              &mem_req);
@@ -1141,19 +1143,33 @@ bool xemu_vk_blit_nv2a_framebuffer(bool flip)
                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
                 };
 
-                if (vkAllocateMemory(g_vk.device, &alloc_info, NULL,
-                                     &g_vk.nv2a_mem) == VK_SUCCESS) {
-                    vkBindImageMemory(g_vk.device, g_vk.nv2a_image,
-                                      g_vk.nv2a_mem, 0);
-                    g_vk.nv2a_width = g_vk.pending_nv2a.width;
-                    g_vk.nv2a_height = g_vk.pending_nv2a.height;
+                VkResult alloc_res = vkAllocateMemory(g_vk.device, &alloc_info,
+                                                      NULL, &g_vk.nv2a_mem);
+                if (alloc_res == VK_SUCCESS) {
+                    VkResult bind_res = vkBindImageMemory(
+                        g_vk.device, g_vk.nv2a_image, g_vk.nv2a_mem, 0);
+                    if (bind_res == VK_SUCCESS) {
+                        g_vk.nv2a_width = g_vk.pending_nv2a.width;
+                        g_vk.nv2a_height = g_vk.pending_nv2a.height;
+                    } else {
+                        VK_LOGE("NV2A external vkBindImageMemory failed: %d\n",
+                                bind_res);
+                        destroy_imported_nv2a_locked();
+                    }
                 } else {
+                    VK_LOGE("NV2A external vkAllocateMemory failed: %d "
+                            "(size=%llu, type=%u)\n",
+                            alloc_res,
+                            (unsigned long long)alloc_info.allocationSize,
+                            alloc_info.memoryTypeIndex);
                     if (import_fd >= 0) {
                         close(import_fd);
                     }
                     vkDestroyImage(g_vk.device, g_vk.nv2a_image, NULL);
                     g_vk.nv2a_image = VK_NULL_HANDLE;
                 }
+            } else {
+                VK_LOGE("NV2A external vkCreateImage failed: %d\n", img_res);
             }
         }
     }
@@ -1311,4 +1327,11 @@ bool xemu_vk_get_device_uuid(uint8_t uuid[16])
     vkGetPhysicalDeviceProperties2(g_vk.physical_device, &props2);
     memcpy(uuid, id_props.deviceUUID, VK_UUID_SIZE);
     return true;
+}
+
+void xemu_vk_wait_idle(void)
+{
+    if (g_vk.initialized && g_vk.device != VK_NULL_HANDLE && vkDeviceWaitIdle) {
+        vkDeviceWaitIdle(g_vk.device);
+    }
 }

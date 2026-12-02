@@ -98,6 +98,22 @@ keytool -genkeypair -v -keystore "$KEYSTORE" \
   --out "$APK_SIGNED" \
   "$APK_ALIGNED"
 
+echo ">>> Running automated native symbol & ABI verification gates"
+LLVM_NM="${ANDROID_NDK_HOME:-/opt/android-sdk/ndk/30.0.16248370}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+IMGUI_VK_OBJ="$PROJECT_DIR/build/subprojects/imgui/libimgui.a.p/backends_imgui_impl_vulkan.cpp.o"
+if [ -x "$LLVM_NM" ] && [ -f "$IMGUI_VK_OBJ" ]; then
+  if "$LLVM_NM" -u "$IMGUI_VK_OBJ" | grep -E ' U vk[A-Z]'; then
+    echo "ERROR: Direct vk* symbol found in imgui_impl_vulkan.cpp.o (missing IMGUI_IMPL_VULKAN_NO_PROTOTYPES)!" >&2
+    exit 1
+  fi
+fi
+if [ -x "$LLVM_NM" ]; then
+  if "$LLVM_NM" -u "$LIBXEMU" | grep -E ' U (epoxy_|__errno_location|gnu_get_libc_version)'; then
+    echo "ERROR: Forbidden GL/glibc undefined symbol found in libxemu.so!" >&2
+    exit 1
+  fi
+fi
+
 echo ">>> Verifying APK signature and 16KB page alignment"
 "$BUILD_TOOLS/apksigner" verify --verbose "$APK_SIGNED" | head -n 10
 "$BUILD_TOOLS/zipalign" -c -P 16 4 "$APK_SIGNED"

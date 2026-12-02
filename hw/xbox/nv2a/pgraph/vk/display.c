@@ -668,6 +668,13 @@ static void create_display_image(PGRAPHState *pg, int width, int height)
 #endif
             ,
     };
+#ifdef CONFIG_ANDROID
+    VkMemoryDedicatedAllocateInfo dedicated_alloc_info = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
+        .image = d->image,
+    };
+    export_memory_alloc_info.pNext = &dedicated_alloc_info;
+#endif
     alloc_info.pNext = &export_memory_alloc_info;
 
     VK_CHECK(vkAllocateMemory(r->device, &alloc_info, NULL, &d->memory));

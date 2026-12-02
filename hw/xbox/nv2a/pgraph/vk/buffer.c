@@ -60,10 +60,22 @@ void pgraph_vk_init_buffers(NV2AState *d)
         .flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT
     };
 
+#ifdef CONFIG_ANDROID
+    VkDeviceSize staging_size = 32 * 1024 * 1024;
+    VkDeviceSize compute_size = 64 * 1024 * 1024;
+    if (r->device_props.limits.maxStorageBufferRange > 0 &&
+        compute_size > r->device_props.limits.maxStorageBufferRange) {
+        compute_size = r->device_props.limits.maxStorageBufferRange;
+    }
+#else
+    VkDeviceSize staging_size = 4096 * 4096 * 4;
+    VkDeviceSize compute_size = (1024 * 10) * (1024 * 10) * 8;
+#endif
+
     r->storage_buffers[BUFFER_STAGING_DST] = (StorageBuffer){
         .alloc_info = host_alloc_create_info,
         .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-        .buffer_size = 4096 * 4096 * 4,
+        .buffer_size = staging_size,
     };
 
     r->storage_buffers[BUFFER_STAGING_SRC] = (StorageBuffer){
@@ -76,7 +88,7 @@ void pgraph_vk_init_buffers(NV2AState *d)
         .alloc_info = device_alloc_create_info,
         .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-        .buffer_size = (1024 * 10) * (1024 * 10) * 8,
+        .buffer_size = compute_size,
     };
 
     r->storage_buffers[BUFFER_COMPUTE_SRC] = (StorageBuffer){

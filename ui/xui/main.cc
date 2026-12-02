@@ -189,9 +189,7 @@ void xemu_hud_cleanup(void)
 #ifdef CONFIG_OPENGL
     ImGui_ImplOpenGL3_Shutdown();
 #else
-    if (xemu_vk_get_device() != VK_NULL_HANDLE) {
-        vkDeviceWaitIdle(xemu_vk_get_device());
-    }
+    xemu_vk_wait_idle();
     ImGui_ImplVulkan_Shutdown();
 #endif
     ImGui_ImplSDL3_Shutdown();

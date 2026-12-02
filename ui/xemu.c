@@ -1274,7 +1274,9 @@ static void display_init(DisplayState *ds, DisplayOptions *o)
     int i;
 
     assert(o->type == DISPLAY_TYPE_XEMU);
+#ifdef CONFIG_OPENGL
     SDL_GL_MakeCurrent(m_window, m_context);
+#endif
 
     gui_fullscreen = o->has_full_screen && o->full_screen;
     gui_fullscreen |= g_config.display.window.fullscreen_on_startup;
