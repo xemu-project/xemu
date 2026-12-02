@@ -152,7 +152,10 @@ void xemu_android_redirect_stdio_to_logcat(void)
     }
     if (ext_dir && ext_dir[0]) {
         char log_path[512];
+        char prev_log_path[512];
         snprintf(log_path, sizeof(log_path), "%s/xemu-last.log", ext_dir);
+        snprintf(prev_log_path, sizeof(prev_log_path), "%s/xemu-prev.log", ext_dir);
+        rename(log_path, prev_log_path);
         g_log_file_fd = open(log_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         install_crash_handlers(ext_dir);
     }

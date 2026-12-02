@@ -187,9 +187,15 @@ public class XemuActivity extends SDLActivity {
             sb.append(readTail(crashFile, 16384)).append("\n\n");
         }
 
+        File prevLog = new File(getLogDir(), "xemu-prev.log");
+        if (prevLog.exists()) {
+            sb.append("=== Crashed/Previous Run Log (xemu-prev.log) ===\n");
+            sb.append(readTail(prevLog, 24576)).append("\n\n");
+        }
+
         File lastLog = new File(getLogDir(), "xemu-last.log");
         if (lastLog.exists()) {
-            sb.append("=== Native Log (xemu-last.log) ===\n");
+            sb.append("=== Current Run Log (xemu-last.log) ===\n");
             sb.append(readTail(lastLog, 24576)).append("\n\n");
         }
 
