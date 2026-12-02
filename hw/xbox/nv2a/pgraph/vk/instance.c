@@ -19,6 +19,9 @@
 
 #include "qemu/osdep.h"
 #include "ui/xemu-settings.h"
+#if !defined(CONFIG_OPENGL) && defined(CONFIG_ANDROID)
+#include "ui/xemu-vk.h"
+#endif
 #include "renderer.h"
 #include "xemu-version.h"
 
@@ -157,10 +160,12 @@ static bool create_instance(PGRAPHState *pg, Error **errp)
     PGRAPHVkState *r = pg->vk_renderer_state;
     VkResult result;
 
-    result = volkInitialize();
-    if (result != VK_SUCCESS) {
-        error_setg(errp, "volkInitialize failed");
-        return false;
+    if (volkGetInstanceVersion() == 0) {
+        result = volkInitialize();
+        if (result != VK_SUCCESS) {
+            error_setg(errp, "volkInitialize failed");
+            return false;
+        }
     }
 
     uint32_t instance_version = VK_API_VERSION_1_0;
@@ -448,6 +453,8 @@ static bool get_display_device_uuid(uint8_t *uuid)
     glGetUnsignedBytei_vEXT(GL_DEVICE_UUID_EXT, 0, uuid);
 
     return true;
+#elif defined(CONFIG_ANDROID)
+    return xemu_vk_get_device_uuid(uuid);
 #else
     (void)uuid;
     return false;
@@ -504,7 +511,8 @@ static bool select_physical_device(PGRAPHState *pg, const uint8_t *display_uuid,
         vkGetPhysicalDeviceProperties(devices[i], &r->device_props);
         bool is_wanted =
             force ? !strcmp(r->device_props.deviceName, forced_device) :
-                    is_display_device(devices[i], display_uuid);
+                    (display_uuid ? is_display_device(devices[i], display_uuid) :
+                                    true);
         fprintf(stderr, "- %s%s\n", r->device_props.deviceName,
                 is_wanted ? " *" : "");
         if (is_wanted && r->physical_device == VK_NULL_HANDLE &&
@@ -757,5 +765,7 @@ void pgraph_vk_finalize_instance(PGRAPHState *pg)
         r->instance = VK_NULL_HANDLE;
     }
 
+#ifndef CONFIG_ANDROID
     volkFinalize();
+#endif
 }

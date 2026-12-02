@@ -66,6 +66,7 @@ uint32_t xemu_vk_get_min_image_count(void);
 uint32_t xemu_vk_get_image_count(void);
 VkCommandBuffer xemu_vk_get_current_cmd(void);
 VkExtent2D xemu_vk_get_swapchain_extent(void);
+bool xemu_vk_get_device_uuid(uint8_t uuid[16]);
 
 /* Hook called by NV2A Vulkan display backend to publish its exported image */
 void xemu_vk_set_nv2a_external_image(int fd, uint32_t width, uint32_t height,

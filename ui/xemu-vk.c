@@ -94,12 +94,79 @@ typedef struct XemuVkState {
     VkDeviceMemory nv2a_mem;
     uint32_t nv2a_width;
     uint32_t nv2a_height;
+
+    /* Private volk dispatch tables so pgraph_vk's global volkLoadInstance()
+     * never clobbers swapchain/surface function pointers used by the UI. */
+    struct VolkInstanceTable it;
+    struct VolkDeviceTable dt;
 } XemuVkState;
 
 static XemuVkState g_vk = {
     .nv2a_lock = PTHREAD_MUTEX_INITIALIZER,
     .pending_nv2a = { .fd = -1 },
 };
+
+/* Instance-level Vulkan calls routed through g_vk.it */
+#define vkCreateDevice                           (g_vk.it.vkCreateDevice)
+#define vkDestroyInstance                        (g_vk.it.vkDestroyInstance)
+#define vkDestroySurfaceKHR                      (g_vk.it.vkDestroySurfaceKHR)
+#define vkEnumerateDeviceExtensionProperties     (g_vk.it.vkEnumerateDeviceExtensionProperties)
+#define vkEnumeratePhysicalDevices               (g_vk.it.vkEnumeratePhysicalDevices)
+#define vkGetPhysicalDeviceMemoryProperties      (g_vk.it.vkGetPhysicalDeviceMemoryProperties)
+#define vkGetPhysicalDeviceProperties2           (g_vk.it.vkGetPhysicalDeviceProperties2)
+#define vkGetPhysicalDeviceQueueFamilyProperties (g_vk.it.vkGetPhysicalDeviceQueueFamilyProperties)
+#define vkGetPhysicalDeviceSurfaceCapabilitiesKHR (g_vk.it.vkGetPhysicalDeviceSurfaceCapabilitiesKHR)
+#define vkGetPhysicalDeviceSurfaceFormatsKHR     (g_vk.it.vkGetPhysicalDeviceSurfaceFormatsKHR)
+#define vkGetPhysicalDeviceSurfaceSupportKHR     (g_vk.it.vkGetPhysicalDeviceSurfaceSupportKHR)
+
+/* Device-level Vulkan calls routed through g_vk.dt */
+#define vkAcquireNextImageKHR                    (g_vk.dt.vkAcquireNextImageKHR)
+#define vkAllocateCommandBuffers                 (g_vk.dt.vkAllocateCommandBuffers)
+#define vkAllocateMemory                         (g_vk.dt.vkAllocateMemory)
+#define vkBeginCommandBuffer                     (g_vk.dt.vkBeginCommandBuffer)
+#define vkBindBufferMemory                       (g_vk.dt.vkBindBufferMemory)
+#define vkBindImageMemory                        (g_vk.dt.vkBindImageMemory)
+#define vkCmdBeginRenderPass                     (g_vk.dt.vkCmdBeginRenderPass)
+#define vkCmdBlitImage                           (g_vk.dt.vkCmdBlitImage)
+#define vkCmdClearColorImage                     (g_vk.dt.vkCmdClearColorImage)
+#define vkCmdCopyBufferToImage                   (g_vk.dt.vkCmdCopyBufferToImage)
+#define vkCmdEndRenderPass                       (g_vk.dt.vkCmdEndRenderPass)
+#define vkCmdPipelineBarrier                     (g_vk.dt.vkCmdPipelineBarrier)
+#define vkCreateBuffer                           (g_vk.dt.vkCreateBuffer)
+#define vkCreateCommandPool                      (g_vk.dt.vkCreateCommandPool)
+#define vkCreateDescriptorPool                   (g_vk.dt.vkCreateDescriptorPool)
+#define vkCreateFence                            (g_vk.dt.vkCreateFence)
+#define vkCreateFramebuffer                      (g_vk.dt.vkCreateFramebuffer)
+#define vkCreateImage                            (g_vk.dt.vkCreateImage)
+#define vkCreateImageView                        (g_vk.dt.vkCreateImageView)
+#define vkCreateRenderPass                       (g_vk.dt.vkCreateRenderPass)
+#define vkCreateSemaphore                        (g_vk.dt.vkCreateSemaphore)
+#define vkCreateSwapchainKHR                     (g_vk.dt.vkCreateSwapchainKHR)
+#define vkDestroyBuffer                          (g_vk.dt.vkDestroyBuffer)
+#define vkDestroyCommandPool                     (g_vk.dt.vkDestroyCommandPool)
+#define vkDestroyDescriptorPool                  (g_vk.dt.vkDestroyDescriptorPool)
+#define vkDestroyDevice                          (g_vk.dt.vkDestroyDevice)
+#define vkDestroyFence                           (g_vk.dt.vkDestroyFence)
+#define vkDestroyFramebuffer                     (g_vk.dt.vkDestroyFramebuffer)
+#define vkDestroyImage                           (g_vk.dt.vkDestroyImage)
+#define vkDestroyImageView                       (g_vk.dt.vkDestroyImageView)
+#define vkDestroyRenderPass                      (g_vk.dt.vkDestroyRenderPass)
+#define vkDestroySemaphore                       (g_vk.dt.vkDestroySemaphore)
+#define vkDestroySwapchainKHR                    (g_vk.dt.vkDestroySwapchainKHR)
+#define vkDeviceWaitIdle                         (g_vk.dt.vkDeviceWaitIdle)
+#define vkEndCommandBuffer                       (g_vk.dt.vkEndCommandBuffer)
+#define vkFreeMemory                             (g_vk.dt.vkFreeMemory)
+#define vkGetBufferMemoryRequirements            (g_vk.dt.vkGetBufferMemoryRequirements)
+#define vkGetDeviceQueue                         (g_vk.dt.vkGetDeviceQueue)
+#define vkGetImageMemoryRequirements             (g_vk.dt.vkGetImageMemoryRequirements)
+#define vkGetSwapchainImagesKHR                  (g_vk.dt.vkGetSwapchainImagesKHR)
+#define vkMapMemory                              (g_vk.dt.vkMapMemory)
+#define vkQueuePresentKHR                        (g_vk.dt.vkQueuePresentKHR)
+#define vkQueueSubmit                            (g_vk.dt.vkQueueSubmit)
+#define vkResetCommandBuffer                     (g_vk.dt.vkResetCommandBuffer)
+#define vkResetFences                            (g_vk.dt.vkResetFences)
+#define vkUnmapMemory                            (g_vk.dt.vkUnmapMemory)
+#define vkWaitForFences                          (g_vk.dt.vkWaitForFences)
 
 static uint32_t find_memory_type(uint32_t type_filter,
                                  VkMemoryPropertyFlags properties)
@@ -459,7 +526,7 @@ bool xemu_vk_init(SDL_Window *window)
         VK_LOGE("vkCreateInstance failed\n");
         return false;
     }
-    volkLoadInstance(g_vk.instance);
+    volkLoadInstanceTable(&g_vk.it, g_vk.instance);
 
     if (!SDL_Vulkan_CreateSurface(window, g_vk.instance, NULL, &g_vk.surface)) {
         VK_LOGE("SDL_Vulkan_CreateSurface failed: %s\n", SDL_GetError());
@@ -554,7 +621,7 @@ bool xemu_vk_init(SDL_Window *window)
         VK_LOGE("vkCreateDevice failed\n");
         return false;
     }
-    volkLoadDevice(g_vk.device);
+    volkLoadDeviceTable(&g_vk.dt, g_vk.device);
     vkGetDeviceQueue(g_vk.device, g_vk.queue_family, 0, &g_vk.queue);
 
     VkDescriptorPoolSize pool_sizes[] = {
@@ -1227,3 +1294,21 @@ VkCommandBuffer xemu_vk_get_current_cmd(void)
     return g_vk.command_buffers[g_vk.current_frame];
 }
 VkExtent2D xemu_vk_get_swapchain_extent(void) { return g_vk.swapchain_extent; }
+
+bool xemu_vk_get_device_uuid(uint8_t uuid[16])
+{
+    if (!g_vk.initialized || g_vk.physical_device == VK_NULL_HANDLE ||
+        !vkGetPhysicalDeviceProperties2) {
+        return false;
+    }
+    VkPhysicalDeviceIDProperties id_props = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES,
+    };
+    VkPhysicalDeviceProperties2 props2 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+        .pNext = &id_props,
+    };
+    vkGetPhysicalDeviceProperties2(g_vk.physical_device, &props2);
+    memcpy(uuid, id_props.deviceUUID, VK_UUID_SIZE);
+    return true;
+}

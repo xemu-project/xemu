@@ -322,6 +322,7 @@ static bool attempt_renderer_init(PGRAPHState *pg)
     }
     if (local_err) {
         const char *msg = error_get_pretty(local_err);
+        fprintf(stderr, "Renderer init error: %s\n", msg);
         xemu_queue_error_message(msg);
         error_free(local_err);
         local_err = NULL;
