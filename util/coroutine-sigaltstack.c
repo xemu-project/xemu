@@ -33,6 +33,164 @@
 #error "SafeStack is not compatible with code run in alternate signal stacks"
 #endif
 
+#if defined(__ANDROID__) && defined(__aarch64__)
+
+typedef struct {
+    uint64_t regs[22];
+} AndroidAArch64CoroCtx;
+
+typedef struct {
+    Coroutine base;
+    void *stack;
+    size_t stack_size;
+    AndroidAArch64CoroCtx ctx;
+} CoroutineSigAltStack;
+
+typedef struct {
+    Coroutine *current;
+    CoroutineSigAltStack leader;
+} CoroutineThreadState;
+
+static pthread_key_t thread_state_key;
+
+static CoroutineThreadState *coroutine_get_thread_state(void)
+{
+    CoroutineThreadState *s = pthread_getspecific(thread_state_key);
+
+    if (!s) {
+        s = g_malloc0(sizeof(*s));
+        s->current = &s->leader.base;
+        pthread_setspecific(thread_state_key, s);
+    }
+    return s;
+}
+
+static void qemu_coroutine_thread_cleanup(void *opaque)
+{
+    g_free(opaque);
+}
+
+static void __attribute__((constructor)) coroutine_init(void)
+{
+    int ret = pthread_key_create(&thread_state_key, qemu_coroutine_thread_cleanup);
+    if (ret != 0) {
+        fprintf(stderr, "unable to create leader key: %s\n", strerror(errno));
+        abort();
+    }
+}
+
+/*
+ * Direct AAPCS64 coroutine context switch (x19-x30, sp, d8-d15).
+ * Avoids Bionic's PAC-authenticated setjmp/longjmp, which traps with SIGILL
+ * (AUTIASP) when QEMU's coroutine pool moves a coroutine across threads.
+ */
+extern int android_aarch64_coro_swap(AndroidAArch64CoroCtx *from,
+                                     AndroidAArch64CoroCtx *to,
+                                     int action);
+extern void android_aarch64_coro_trampoline(void);
+
+static void __attribute__((used, noreturn))
+android_aarch64_coro_entry(Coroutine *co)
+{
+    while (true) {
+        co->entry(co->entry_arg);
+        qemu_coroutine_switch(co, co->caller, COROUTINE_TERMINATE);
+    }
+}
+
+__asm__(
+    ".text\n"
+    ".align 4\n"
+    ".type android_aarch64_coro_swap, %function\n"
+    "android_aarch64_coro_swap:\n"
+    "  stp x19, x20, [x0, #0]\n"
+    "  stp x21, x22, [x0, #16]\n"
+    "  stp x23, x24, [x0, #32]\n"
+    "  stp x25, x26, [x0, #48]\n"
+    "  stp x27, x28, [x0, #64]\n"
+    "  stp x29, x30, [x0, #80]\n"
+    "  mov x9, sp\n"
+    "  str x9, [x0, #96]\n"
+    "  stp d8,  d9,  [x0, #112]\n"
+    "  stp d10, d11, [x0, #128]\n"
+    "  stp d12, d13, [x0, #144]\n"
+    "  stp d14, d15, [x0, #160]\n"
+    "  ldp x19, x20, [x1, #0]\n"
+    "  ldp x21, x22, [x1, #16]\n"
+    "  ldp x23, x24, [x1, #32]\n"
+    "  ldp x25, x26, [x1, #48]\n"
+    "  ldp x27, x28, [x1, #64]\n"
+    "  ldp x29, x30, [x1, #80]\n"
+    "  ldr x9, [x1, #96]\n"
+    "  mov sp, x9\n"
+    "  ldp d8,  d9,  [x1, #112]\n"
+    "  ldp d10, d11, [x1, #128]\n"
+    "  ldp d12, d13, [x1, #144]\n"
+    "  ldp d14, d15, [x1, #160]\n"
+    "  mov w0, w2\n"
+    "  ret\n"
+    ".size android_aarch64_coro_swap, .-android_aarch64_coro_swap\n"
+    ".align 4\n"
+    ".type android_aarch64_coro_trampoline, %function\n"
+    "android_aarch64_coro_trampoline:\n"
+    "  mov x0, x19\n"
+    "  mov x29, #0\n"
+    "  mov x30, #0\n"
+    "  b android_aarch64_coro_entry\n"
+    ".size android_aarch64_coro_trampoline, .-android_aarch64_coro_trampoline\n"
+);
+
+Coroutine *qemu_coroutine_new(void)
+{
+    CoroutineSigAltStack *co = g_malloc0(sizeof(*co));
+    co->stack_size = COROUTINE_STACK_SIZE;
+    co->stack = qemu_alloc_stack(&co->stack_size);
+
+    uintptr_t sp = ((uintptr_t)co->stack + co->stack_size) & ~(uintptr_t)15;
+    co->ctx.regs[0] = (uint64_t)(uintptr_t)&co->base; /* x19 = Coroutine * */
+    co->ctx.regs[10] = 0;                             /* x29 = fp */
+    co->ctx.regs[11] = (uint64_t)(uintptr_t)android_aarch64_coro_trampoline; /* x30 = lr */
+    co->ctx.regs[12] = (uint64_t)sp;                  /* sp */
+
+    return &co->base;
+}
+
+void qemu_coroutine_delete(Coroutine *co_)
+{
+    CoroutineSigAltStack *co = DO_UPCAST(CoroutineSigAltStack, base, co_);
+
+    qemu_free_stack(co->stack, co->stack_size);
+    g_free(co);
+}
+
+CoroutineAction qemu_coroutine_switch(Coroutine *from_, Coroutine *to_,
+                                      CoroutineAction action)
+{
+    CoroutineSigAltStack *from = DO_UPCAST(CoroutineSigAltStack, base, from_);
+    CoroutineSigAltStack *to = DO_UPCAST(CoroutineSigAltStack, base, to_);
+    CoroutineThreadState *s = coroutine_get_thread_state();
+
+    s->current = to_;
+    return (CoroutineAction)android_aarch64_coro_swap(&from->ctx, &to->ctx,
+                                                      (int)action);
+}
+
+Coroutine *qemu_coroutine_self(void)
+{
+    CoroutineThreadState *s = coroutine_get_thread_state();
+
+    return s->current;
+}
+
+bool qemu_in_coroutine(void)
+{
+    CoroutineThreadState *s = pthread_getspecific(thread_state_key);
+
+    return s && s->current->caller;
+}
+
+#else /* !(defined(__ANDROID__) && defined(__aarch64__)) */
+
 typedef struct {
     Coroutine base;
     void *stack;
@@ -300,4 +458,6 @@ bool qemu_in_coroutine(void)
 
     return s && s->current->caller;
 }
+
+#endif /* defined(__ANDROID__) && defined(__aarch64__) */
 
