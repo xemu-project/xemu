@@ -487,11 +487,40 @@ public class XemuActivity extends SDLActivity {
         return null;
     }
 
+    private File findFileByNameAndSize(File dir, String name, long expectedSize, int maxDepth) {
+        if (dir == null || !dir.isDirectory() || maxDepth < 0) {
+            return null;
+        }
+        File direct = new File(dir, name);
+        if (direct.isFile() && direct.canRead()
+                && (expectedSize <= 0 || direct.length() == expectedSize)) {
+            return direct;
+        }
+        if (maxDepth == 0) {
+            return null;
+        }
+        File[] children = dir.listFiles();
+        if (children == null) {
+            return null;
+        }
+        for (File child : children) {
+            if (child.isDirectory() && !child.getName().startsWith(".")) {
+                File found = findFileByNameAndSize(child, name, expectedSize, maxDepth - 1);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
     private String resolveSafUriToPosixPath(Uri uri) {
         // Prefer real persistent POSIX path (e.g. /storage/emulated/0/Download/...)
         // when All Files Access is granted so paths survive app restarts in xemu.toml.
         String directPath = resolveExternalStorageUriToPosixPath(uri, false);
         if (directPath != null && !directPath.isEmpty()) {
+            Log.i(TAG, "Resolved external URI " + uri + " -> " + directPath);
+            Toast.makeText(this, "Selected: " + directPath, Toast.LENGTH_SHORT).show();
             return directPath;
         }
 
@@ -513,6 +542,26 @@ public class XemuActivity extends SDLActivity {
             }
         } catch (Exception e) {
             Log.w(TAG, "Failed to query SAF metadata", e);
+        }
+
+        // Android 16 Downloads/Recents returns msf: URIs; locate the real file
+        // under Download/ or external storage by exact name + size when All Files Access is granted.
+        if (Environment.isExternalStorageManager()
+                && displayName != null && !displayName.isEmpty()
+                && !"picked_file.bin".equals(displayName)) {
+            File dlDir = Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS);
+            File found = findFileByNameAndSize(dlDir, displayName, fileSize, 3);
+            if (found == null) {
+                found = findFileByNameAndSize(
+                        Environment.getExternalStorageDirectory(), displayName, fileSize, 2);
+            }
+            if (found != null) {
+                String path = found.getAbsolutePath();
+                Log.i(TAG, "Resolved msf/SAF URI " + uri + " -> " + path);
+                Toast.makeText(this, "Selected: " + path, Toast.LENGTH_SHORT).show();
+                return path;
+            }
         }
 
         if (fileSize > 0 && fileSize <= SMALL_FILE_COPY_THRESHOLD_BYTES) {
