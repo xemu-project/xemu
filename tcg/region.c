@@ -482,6 +482,12 @@ static size_t tcg_n_regions(size_t tb_size, unsigned max_threads)
  * buffer lest we make things too hard for the OS.
  */
 #define DEFAULT_CODE_GEN_BUFFER_SIZE_1 (128 * MiB)
+#elif defined(__ANDROID__)
+/*
+ * Mobile devices enforce aggressive LMKD/OOM limits; keep the default
+ * TCG code generation buffer modest on Android.
+ */
+#define DEFAULT_CODE_GEN_BUFFER_SIZE_1 (32 * MiB)
 #else
 /*
  * We expect most system emulation to run one or two guests per host.

@@ -113,7 +113,8 @@ public class LauncherActivity extends Activity {
         lastLaunchTimeMs = System.currentTimeMillis();
         statusView.setText("Launching xemu (:emu)...");
         Intent intent = new Intent(this, XemuActivity.class);
-        startActivityForResult(intent, REQ_EMU);
+        startActivity(intent);
+        finish();
     }
 
     @Override

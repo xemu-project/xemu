@@ -25,7 +25,8 @@
         android:hasFragileUserData="true"
         android:icon="@mipmap/ic_launcher"
         android:isGame="true"
-        android:label="xemu">
+        android:label="xemu"
+        android:largeHeap="true">
 
         <activity
             android:name=".LauncherActivity"
