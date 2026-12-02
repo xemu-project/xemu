@@ -1,4 +1,4 @@
-project('dsp56300', version: '0.1.3')
+project('dsp56300', 'c', version: '0.1.3')
 
 fs = import('fs')
 
@@ -33,7 +33,8 @@ endif
 
 link_args = []
 if host_os == 'linux'
-  link_args = ['-lpthread', '-ldl', '-lm']
+  is_android = meson.get_compiler('c', native: false).get_define('__ANDROID__') != ''
+  link_args = is_android ? ['-ldl', '-lm'] : ['-lpthread', '-ldl', '-lm']
 elif host_os == 'windows'
   link_args = ['-lbcrypt', '-lntdll', '-luserenv', '-lws2_32']
 elif host_os == 'darwin'

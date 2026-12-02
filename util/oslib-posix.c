@@ -1010,6 +1010,16 @@ int qemu_shm_alloc(size_t size, Error **errp)
     g_string_printf(shm_name, "/qemu-" FMT_pid "-shm-%d", getpid(),
                     cur_sequence);
 
+#ifdef __ANDROID__
+    (void)oflag;
+    (void)mode;
+    fd = memfd_create(shm_name->str, MFD_CLOEXEC);
+    if (fd < 0) {
+        error_setg_errno(errp, errno,
+                         "failed to create Android shared memory (memfd)");
+        return -1;
+    }
+#else
     fd = shm_open(shm_name->str, oflag, mode);
     if (fd < 0) {
         error_setg_errno(errp, errno,
@@ -1023,6 +1033,7 @@ int qemu_shm_alloc(size_t size, Error **errp)
      * there are file descriptors pointing to it.
      */
     shm_unlink(shm_name->str);
+#endif
 
     if (ftruncate(fd, size) == -1) {
         error_setg_errno(errp, errno,

@@ -26,3 +26,9 @@ build.log
 /macos-libs/
 /macos-pkgs/
 /xemu.iconset/
+/android-libs/
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/app/src/main/jniLibs/
+/android/local.properties

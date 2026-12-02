@@ -22,6 +22,7 @@
 #include "qemu/http.h"
 #include "xemu-version.h"
 
+#ifdef CONFIG_CURL
 #include <curl/curl.h>
 #include <fcntl.h>
 
@@ -166,3 +167,28 @@ int http_post_json(const char *url, const char *json_data, Error **errp)
 
     return http_response_code;
 }
+#else
+bool ensure_libcurl_initialized(Error **errp)
+{
+    error_setg(errp, "libcurl support is disabled in this build");
+    return false;
+}
+
+int http_get(const char *url, GByteArray *response_body,
+             http_progress_cb_info *progress_info, Error **errp)
+{
+    (void)url;
+    (void)response_body;
+    (void)progress_info;
+    error_setg(errp, "HTTP support is disabled in this build");
+    return -1;
+}
+
+int http_post_json(const char *url, const char *json_data, Error **errp)
+{
+    (void)url;
+    (void)json_data;
+    error_setg(errp, "HTTP support is disabled in this build");
+    return -1;
+}
+#endif

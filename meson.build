@@ -80,6 +80,7 @@ cmake_macos_arch = host_machine.cpu() == 'aarch64' ? 'arm64' : host_machine.cpu(
 
 cc = meson.get_compiler('c')
 cxx = meson.get_compiler('cpp')
+is_android = cc.get_define('__ANDROID__') != ''
 all_languages = ['c', 'cpp']
 if host_os == 'darwin' and \
    add_languages('objc', required: true, native: false)
@@ -1394,7 +1395,7 @@ endif
 spice_headers = spice.partial_dependency(compile_args: true, includes: true)
 
 rt = not_found
-if host_os != 'windows'
+if host_os != 'windows' and not is_android
   have_shm_open = cc.has_function('shm_open')
   if not have_shm_open
     rt = cc.find_library('rt', required: true)
@@ -1459,39 +1460,42 @@ if not get_option('blkio').auto() or have_block
                      method: 'pkg-config',
                      required: get_option('blkio'))
 endif
-curl = dependency('libcurl', version: '>=7.29.0',
-                  method: 'pkg-config',
-                  required: false)
-if not curl.found()
-  if host_os == 'windows'
-    curl_platform_opts = ['schannel=enabled', 'sspi=enabled']
-  elif host_os == 'darwin'
-    curl_platform_opts = ['secure-transport=enabled']
-  else
-    curl_platform_opts = ['openssl=enabled']
+curl = not_found
+if not is_android
+  curl = dependency('libcurl', version: '>=7.29.0',
+                    method: 'pkg-config',
+                    required: false)
+  if not curl.found()
+    if host_os == 'windows'
+      curl_platform_opts = ['schannel=enabled', 'sspi=enabled']
+    elif host_os == 'darwin'
+      curl_platform_opts = ['secure-transport=enabled']
+    else
+      curl_platform_opts = ['openssl=enabled']
+    endif
+    curl_sub = subproject('curl',
+      default_options: [
+        'ssl=enabled',
+        'http=enabled',
+        'ftp=enabled',
+        'dict=disabled',
+        'file=disabled',
+        'gopher=disabled',
+        'imap=disabled',
+        'ldap=disabled',
+        'ldaps=disabled',
+        'mqtt=disabled',
+        'pop3=disabled',
+        'rtmp=disabled',
+        'rtsp=disabled',
+        'smb=disabled',
+        'smtp=disabled',
+        'telnet=disabled',
+        'tftp=disabled',
+        'default_library=static',
+      ] + curl_platform_opts)
+    curl = curl_sub.get_variable('curl_dep')
   endif
-  curl_sub = subproject('curl',
-    default_options: [
-      'ssl=enabled',
-      'http=enabled',
-      'ftp=enabled',
-      'dict=disabled',
-      'file=disabled',
-      'gopher=disabled',
-      'imap=disabled',
-      'ldap=disabled',
-      'ldaps=disabled',
-      'mqtt=disabled',
-      'pop3=disabled',
-      'rtmp=disabled',
-      'rtsp=disabled',
-      'smb=disabled',
-      'smtp=disabled',
-      'telnet=disabled',
-      'tftp=disabled',
-      'default_library=static',
-    ] + curl_platform_opts)
-  curl = curl_sub.get_variable('curl_dep')
 endif
 libudev = not_found
 if host_os == 'linux' and (have_system or have_tools)
@@ -1882,22 +1886,25 @@ if not get_option('coreaudio').auto() or (host_os == 'darwin' and have_system)
                          required: get_option('coreaudio'))
 endif
 
-epoxy = dependency('epoxy', required: true)
-
+epoxy = not_found
 opengl = not_found
-if not get_option('opengl').auto() or have_system or have_vhost_user_gpu
-  # FIXME: Use meson's 'gl' dep
-  if host_os == 'darwin'
-    opengl_libs=['-framework', 'OpenGL']
-  elif host_os == 'windows'
-    opengl_libs=['-lopengl32', '-lgdi32']
-  elif host_os == 'linux'
-    opengl_libs=['-lGL']
-  else
-    error('Unknown GL platform')
-  endif
+if not is_android
+  epoxy = dependency('epoxy', required: true)
 
-  opengl = declare_dependency(link_args: opengl_libs, dependencies: epoxy)
+  if not get_option('opengl').auto() or have_system or have_vhost_user_gpu
+    # FIXME: Use meson's 'gl' dep
+    if host_os == 'darwin'
+      opengl_libs=['-framework', 'OpenGL']
+    elif host_os == 'windows'
+      opengl_libs=['-lopengl32', '-lgdi32']
+    elif host_os == 'linux'
+      opengl_libs=['-lGL']
+    else
+      error('Unknown GL platform')
+    endif
+
+    opengl = declare_dependency(link_args: opengl_libs, dependencies: epoxy)
+  endif
 endif
 
 gbm = not_found
@@ -2387,7 +2394,10 @@ endif
 vulkan = not_found
 libglslang = not_found
 
-if host_os == 'windows'
+if is_android
+  vulkan = declare_dependency(compile_args: ['-DVK_USE_PLATFORM_ANDROID_KHR'],
+                              dependencies: cc.find_library('vulkan'))
+elif host_os == 'windows'
   vulkan = declare_dependency(compile_args: ['-DVK_USE_PLATFORM_WIN32_KHR'])
 elif host_os == 'linux'
   vulkan = dependency('vulkan')
@@ -2398,7 +2408,7 @@ if vulkan.found()
   if not libglslang.found()
     # FIXME: Get spirv-tools to enable opt.
     glslang_opts = cmake.subproject_options()
-    glslang_opts.add_cmake_defines({'ENABLE_OPT': false, 'ENABLE_HLSL': false})
+    glslang_opts.add_cmake_defines({'ENABLE_OPT': false, 'ENABLE_HLSL': false, 'CMAKE_POSITION_INDEPENDENT_CODE': 'ON'})
     glslang_subpro = cmake.subproject('glslang', options: glslang_opts)
     libglslang = declare_dependency(link_with: [
           glslang_subpro.target('glslang'),
@@ -2410,8 +2420,10 @@ if vulkan.found()
   endif
 
   volk_opts = cmake.subproject_options()
-  volk_opts.add_cmake_defines({'VOLK_STATIC_DEFINES': 'VK_NO_PROTOTYPES'})
-  if host_os == 'windows'
+  volk_opts.add_cmake_defines({'VOLK_STATIC_DEFINES': 'VK_NO_PROTOTYPES', 'CMAKE_POSITION_INDEPENDENT_CODE': 'ON'})
+  if is_android
+    volk_opts.append_compile_args('c', '-DVK_USE_PLATFORM_ANDROID_KHR=1')
+  elif host_os == 'windows'
     volk_opts.append_compile_args('c', '-DVK_USE_PLATFORM_WIN32_KHR=1')
   endif
   volk_subproj = cmake.subproject('volk', options: volk_opts)
@@ -2421,14 +2433,16 @@ if vulkan.found()
                             dependencies: vulkan)
 
   spirv_reflect_opts = cmake.subproject_options()
-  spirv_reflect_opts.add_cmake_defines({'SPIRV_REFLECT_STATIC_LIB': 'ON'})
+  spirv_reflect_opts.add_cmake_defines({'SPIRV_REFLECT_STATIC_LIB': 'ON', 'CMAKE_POSITION_INDEPENDENT_CODE': 'ON'})
   spirv_reflect_subproj = cmake.subproject('SPIRV-Reflect', options: spirv_reflect_opts)
   spirv_reflect = declare_dependency(include_directories: spirv_reflect_subproj.include_directories('spirv-reflect-static'),
                                      link_with: spirv_reflect_subproj.target('spirv-reflect-static'),
                                      dependencies: vulkan)
 endif
 
-if host_os == 'windows'
+if is_android
+  libpcap = not_found
+elif host_os == 'windows'
   libpcap = declare_dependency(include_directories: 'winpcap-loader/include',
                                link_args: ['-lws2_32'])
 else
@@ -2445,10 +2459,10 @@ imgui_proj = subproject('imgui', required: true,
                            'dx11=disabled',
                            'dx12=disabled',
                            'metal=disabled',
-                           'opengl=enabled',
+                           'opengl=' + (is_android ? 'disabled' : 'enabled'),
                            'sdl2_renderer=disabled',
                            'sdl3_renderer=disabled',
-                           'vulkan=disabled',
+                           'vulkan=' + (is_android ? 'enabled' : 'disabled'),
                            'webgpu=disabled',
                            'glfw=disabled',
                            'sdl2=disabled',
@@ -2696,7 +2710,9 @@ if numa.found()
                        cc.has_function('numa_has_preferred_many',
                                        dependencies: numa))
 endif
+config_host_data.set('CONFIG_ANDROID', is_android)
 config_host_data.set('CONFIG_OPENGL', opengl.found())
+config_host_data.set('CONFIG_PCAP', libpcap.found())
 config_host_data.set('CONFIG_VULKAN', vulkan.found())
 config_host_data.set('CONFIG_PLUGIN', get_option('plugins'))
 config_host_data.set('CONFIG_RBD', rbd.found())
@@ -4652,14 +4668,24 @@ foreach target : target_dirs
       exe_name += '-unsigned'
     endif
 
-    emulator = executable(exe_name, exe['sources'],
-               install: true,
-               c_args: c_args,
-               dependencies: arch_deps + exe['dependencies'],
-               objects: lib.extract_all_objects(recursive: true),
-               link_depends: [block_syms, qemu_syms],
-               link_args: link_args,
-               win_subsystem: exe['win_subsystem'])
+    if is_android
+      emulator = shared_library('xemu', exe['sources'],
+                 install: true,
+                 c_args: c_args,
+                 dependencies: arch_deps + exe['dependencies'],
+                 objects: lib.extract_all_objects(recursive: true),
+                 link_depends: [block_syms, qemu_syms],
+                 link_args: link_args + ['-landroid', '-llog', '-Wl,-z,max-page-size=16384'])
+    else
+      emulator = executable(exe_name, exe['sources'],
+                 install: true,
+                 c_args: c_args,
+                 dependencies: arch_deps + exe['dependencies'],
+                 objects: lib.extract_all_objects(recursive: true),
+                 link_depends: [block_syms, qemu_syms],
+                 link_args: link_args,
+                 win_subsystem: exe['win_subsystem'])
+    endif
 
     if host_os == 'darwin'
       icon = 'pc-bios/qemu.rsrc'

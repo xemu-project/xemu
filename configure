@@ -1930,6 +1930,9 @@ if test "$skip_meson" = no; then
   echo "nm = [$(meson_quote $nm)]" >> $cross
   echo "pkgconfig = [$(meson_quote $pkg_config)]" >> $cross
   echo "pkg-config = [$(meson_quote $pkg_config)]" >> $cross
+  if has cmake; then
+    echo "cmake = [$(meson_quote $(command -v cmake))]" >> $cross
+  fi
   echo "ranlib = [$(meson_quote $ranlib)]" >> $cross
   echo "readelf = [$(meson_quote $readelf)]" >> $cross
   if has $sdl2_config; then

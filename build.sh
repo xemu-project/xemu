@@ -90,6 +90,28 @@ package_linux() {
     fi
 }
 
+package_android() {
+    local abi="${ANDROID_ABI:-arm64-v8a}"
+    local android_home="${ANDROID_HOME:-/opt/android-sdk}"
+    local android_ndk="${ANDROID_NDK_HOME:-${android_home}/ndk/30.0.16248370}"
+    local libcxx="${android_ndk}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+    local sdl_jar="${project_source_dir}/android-libs/${abi}/share/java/SDL3/SDL3-3.4.20.jar"
+
+    mkdir -p "dist/android/${abi}" \
+             "${project_source_dir}/android/app/src/main/jniLibs/${abi}" \
+             "${project_source_dir}/android/app/libs"
+    cp build/libxemu.so "dist/android/${abi}/libxemu.so"
+    cp build/libxemu.so "${project_source_dir}/android/app/src/main/jniLibs/${abi}/libxemu.so"
+    if [[ -f "${libcxx}" ]]; then
+        cp "${libcxx}" "dist/android/${abi}/libc++_shared.so"
+        cp "${libcxx}" "${project_source_dir}/android/app/src/main/jniLibs/${abi}/libc++_shared.so"
+    fi
+    if [[ -f "${sdl_jar}" ]]; then
+        cp "${sdl_jar}" "${project_source_dir}/android/app/libs/SDL3.jar"
+    fi
+    echo "Packaged libxemu.so for Android (${abi})"
+}
+
 postbuild=''
 debug_opts=''
 build_cflags=''
@@ -247,6 +269,59 @@ case "$platform" in # Adjust compilation options based on platform
         opts="$opts --cross-prefix=$CROSSPREFIX --static"
         postbuild='package_wincross' # set the above function to be called after build
         target="qemu-system-i386w.exe"
+        ;;
+    android|Android)
+        echo 'Cross-compiling for Android (arm64-v8a, API 36+)...'
+        android_abi="${ANDROID_ABI:-arm64-v8a}"
+        android_api="${ANDROID_API_LEVEL:-36}"
+        android_home="${ANDROID_HOME:-/opt/android-sdk}"
+        android_ndk="${ANDROID_NDK_HOME:-${android_home}/ndk/30.0.16248370}"
+        android_toolchain="${android_ndk}/toolchains/llvm/prebuilt/linux-x86_64"
+        lib_prefix="${project_source_dir}/android-libs/${android_abi}"
+
+        bash "${project_source_dir}/scripts/android-deps.sh"
+
+        export CC="${android_toolchain}/bin/aarch64-linux-android${android_api}-clang"
+        export CXX="${android_toolchain}/bin/aarch64-linux-android${android_api}-clang++"
+        export AR="${android_toolchain}/bin/llvm-ar"
+        export RANLIB="${android_toolchain}/bin/llvm-ranlib"
+        export NM="${android_toolchain}/bin/llvm-nm"
+        export STRIP="${android_toolchain}/bin/llvm-strip"
+        export PKG_CONFIG="pkg-config"
+        export PKG_CONFIG_LIBDIR="${lib_prefix}/lib/pkgconfig"
+        export PKG_CONFIG_PATH=""
+
+        sys_cflags="-fPIC -Wno-error -I${lib_prefix}/include"
+        sys_ldflags="-L${lib_prefix}/lib -Wl,-z,max-page-size=16384"
+        opts="$opts \
+            --cc=${CC} \
+            --cxx=${CXX} \
+            --host-cc=cc \
+            --cpu=aarch64 \
+            --cross-prefix= \
+            --disable-werror \
+            --disable-gtk \
+            --disable-vnc \
+            --disable-dbus-display \
+            --disable-libudev \
+            --disable-kvm \
+            --disable-xen \
+            --disable-brlapi \
+            --disable-alsa \
+            --disable-oss \
+            --disable-pa \
+            --disable-pipewire \
+            --disable-jack \
+            --disable-capstone \
+            --disable-docs \
+            --disable-tools \
+            --disable-opengl \
+            --enable-pixman \
+            --enable-slirp \
+            --enable-sdl \
+            -Db_staticpic=true"
+        postbuild='package_android'
+        target="libxemu.so"
         ;;
     *)
         echo "Unsupported platform $platform, aborting" >&2
