@@ -2395,8 +2395,9 @@ vulkan = not_found
 libglslang = not_found
 
 if is_android
-  vulkan = declare_dependency(compile_args: ['-DVK_USE_PLATFORM_ANDROID_KHR'],
+  vulkan = declare_dependency(compile_args: ['-DVK_USE_PLATFORM_ANDROID_KHR', '-DIMGUI_IMPL_VULKAN_NO_PROTOTYPES'],
                               dependencies: cc.find_library('vulkan'))
+  meson.override_dependency('vulkan', vulkan)
 elif host_os == 'windows'
   vulkan = declare_dependency(compile_args: ['-DVK_USE_PLATFORM_WIN32_KHR'])
 elif host_os == 'linux'
