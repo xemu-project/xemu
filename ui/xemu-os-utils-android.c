@@ -26,6 +26,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_system.h>
 #include <android/log.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <jni.h>
 #include <pthread.h>
@@ -34,6 +35,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/system_properties.h>
+#include <ucontext.h>
 #include <unistd.h>
 
 JNIEXPORT void JNICALL
@@ -78,15 +80,54 @@ static char g_crash_log_path[512] = { 0 };
 
 static void android_crash_signal_handler(int sig, siginfo_t *info, void *ucontext)
 {
+    void *pc = info ? info->si_addr : NULL;
+    void *lr = NULL;
+    uint32_t insn = 0;
+#if defined(__aarch64__)
+    if (ucontext) {
+        ucontext_t *uc = (ucontext_t *)ucontext;
+        pc = (void *)uc->uc_mcontext.pc;
+        lr = (void *)uc->uc_mcontext.regs[30];
+        if (sig == SIGILL && pc && (((uintptr_t)pc & 3) == 0)) {
+            insn = *(const uint32_t *)pc;
+        }
+    }
+#else
     (void)ucontext;
+#endif
+    Dl_info dl_pc = { 0 };
+    Dl_info dl_lr = { 0 };
+    int have_pc = pc ? dladdr(pc, &dl_pc) : 0;
+    int have_lr = lr ? dladdr(lr, &dl_lr) : 0;
+
+    uintptr_t pc_off = (have_pc && dl_pc.dli_fbase)
+                           ? ((uintptr_t)pc - (uintptr_t)dl_pc.dli_fbase)
+                           : 0;
+    uintptr_t lr_off = (have_lr && dl_lr.dli_fbase)
+                           ? ((uintptr_t)lr - (uintptr_t)dl_lr.dli_fbase)
+                           : 0;
+
     if (g_crash_log_path[0]) {
         int fd = open(g_crash_log_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) {
-            char msg[256];
-            int len = snprintf(msg, sizeof(msg),
-                               "Native crash caught!\nSignal: %d\nCode: %d\nFault addr: %p\n",
-                               sig, info ? info->si_code : 0,
-                               info ? info->si_addr : NULL);
+            char msg[1024];
+            int len = snprintf(
+                msg, sizeof(msg),
+                "Native crash caught!\n"
+                "Signal: %d\n"
+                "Code: %d\n"
+                "Fault addr: %p\n"
+                "PC: %p (off=0x%lx, mod=%s, sym=%s)\n"
+                "LR: %p (off=0x%lx, mod=%s, sym=%s)\n"
+                "Insn: 0x%08x\n",
+                sig, info ? info->si_code : 0, info ? info->si_addr : NULL,
+                pc, (unsigned long)pc_off,
+                (have_pc && dl_pc.dli_fname) ? dl_pc.dli_fname : "(none/jit)",
+                (have_pc && dl_pc.dli_sname) ? dl_pc.dli_sname : "(none)",
+                lr, (unsigned long)lr_off,
+                (have_lr && dl_lr.dli_fname) ? dl_lr.dli_fname : "(none/jit)",
+                (have_lr && dl_lr.dli_sname) ? dl_lr.dli_sname : "(none)",
+                insn);
             if (len > 0) {
                 ssize_t ignored = write(fd, msg, (size_t)len);
                 (void)ignored;
@@ -94,9 +135,15 @@ static void android_crash_signal_handler(int sig, siginfo_t *info, void *ucontex
             close(fd);
         }
     }
-    __android_log_print(ANDROID_LOG_FATAL, "xemu",
-                        "Native crash signal %d at %p", sig,
-                        info ? info->si_addr : NULL);
+    __android_log_print(
+        ANDROID_LOG_FATAL, "xemu",
+        "Native crash sig=%d code=%d pc=%p (off=0x%lx sym=%s) lr=%p (off=0x%lx sym=%s) insn=0x%08x",
+        sig, info ? info->si_code : 0,
+        pc, (unsigned long)pc_off,
+        (have_pc && dl_pc.dli_sname) ? dl_pc.dli_sname : "(none)",
+        lr, (unsigned long)lr_off,
+        (have_lr && dl_lr.dli_sname) ? dl_lr.dli_sname : "(none)",
+        insn);
     signal(sig, SIG_DFL);
     raise(sig);
 }
