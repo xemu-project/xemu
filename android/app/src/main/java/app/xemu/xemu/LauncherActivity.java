@@ -109,6 +109,11 @@ public class LauncherActivity extends Activity {
     }
 
     private void startEmulator() {
+        File crashFile = new File(getLogDir(), "xemu-crash.log");
+        if (crashFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            crashFile.delete();
+        }
         launchedOnce = true;
         lastLaunchTimeMs = System.currentTimeMillis();
         statusView.setText("Launching xemu (:emu)...");

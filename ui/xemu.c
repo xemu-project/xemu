@@ -1184,6 +1184,15 @@ static void display_very_early_init(DisplayOptions *o)
 
 #ifdef CONFIG_ANDROID
     g_config.display.renderer = CONFIG_DISPLAY_RENDERER_VULKAN;
+    g_config.general.updates.check = false;
+    g_config.display.setup_nvidia_profile = false;
+    g_config.perf.hard_fpu = true;
+    g_config.perf.cache_shaders = true;
+    if (g_config.audio.vp.num_workers == 0) {
+        /* Cap voice-processor threads on mobile big.LITTLE SoCs to avoid
+         * starving the QEMU TCG vCPU thread. */
+        g_config.audio.vp.num_workers = 2;
+    }
     if (!xemu_vk_init(m_window)) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
             "Unable to initialize Vulkan",

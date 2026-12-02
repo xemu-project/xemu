@@ -383,7 +383,8 @@ static bool create_swapchain(void)
     }
     g_vk.swapchain_extent = extent;
 
-    uint32_t req_images = caps.minImageCount + 1;
+    uint32_t req_images = (caps.minImageCount < 3) ? (caps.minImageCount + 1)
+                                                   : caps.minImageCount;
     if (caps.maxImageCount > 0 && req_images > caps.maxImageCount) {
         req_images = caps.maxImageCount;
     }

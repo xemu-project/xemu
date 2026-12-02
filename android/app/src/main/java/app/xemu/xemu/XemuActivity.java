@@ -97,6 +97,11 @@ public class XemuActivity extends SDLActivity {
     protected void onCreate(Bundle savedInstanceState) {
         installJavaCrashHandler();
         super.onCreate(savedInstanceState);
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        try {
+            getWindow().setSustainedPerformanceMode(true);
+        } catch (Exception ignored) {
+        }
 
         File extFiles = getExternalFilesDir(null);
         if (extFiles != null && !extFiles.exists()) {
