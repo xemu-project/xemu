@@ -1,0 +1,45 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'app.xemu.xemu'
+    compileSdk 36
+    buildToolsVersion '37.0.0'
+
+    defaultConfig {
+        applicationId 'app.xemu.xemu'
+        minSdk 36
+        targetSdk 37
+        versionCode 1
+        versionName '0.8.0-android'
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+        debug {
+            debuggable true
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+}
+
+dependencies {
+    implementation files('libs/SDL3.jar')
+}
