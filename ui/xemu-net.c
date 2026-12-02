@@ -66,6 +66,7 @@ void xemu_net_enable(void)
         qdict_put_str(qdict, "udp",       g_config.net.udp.remote_addr);
         qdict_put_str(qdict, "localaddr", g_config.net.udp.bind_addr);
     } else if (g_config.net.backend == CONFIG_NET_BACKEND_PCAP) {
+#ifdef CONFIG_PCAP
 #if defined(_WIN32)
         if (pcap_load_library()) {
             return;
@@ -75,6 +76,9 @@ void xemu_net_enable(void)
         qdict_put_str(qdict, "id",        id);
         qdict_put_str(qdict, "type",      "pcap");
         qdict_put_str(qdict, "ifname",    g_config.net.pcap.netif);
+#else
+        return;
+#endif
     } else {
         // Unsupported backend type
         return;

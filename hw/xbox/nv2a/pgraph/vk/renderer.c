@@ -20,15 +20,14 @@
 #include "hw/xbox/nv2a/nv2a_int.h"
 #include "renderer.h"
 
+#if HAVE_EXTERNAL_MEMORY && defined(CONFIG_OPENGL)
 #include "gloffscreen.h"
-
-#if HAVE_EXTERNAL_MEMORY
 static GloContext *g_gl_context;
 #endif
 
 static void early_context_init(void)
 {
-#if HAVE_EXTERNAL_MEMORY
+#if HAVE_EXTERNAL_MEMORY && defined(CONFIG_OPENGL)
     g_gl_context = glo_context_create();
 #endif
 }
@@ -39,7 +38,7 @@ static void pgraph_vk_init(NV2AState *d, Error **errp)
 
     pg->vk_renderer_state = (PGRAPHVkState *)g_malloc0(sizeof(PGRAPHVkState));
 
-#if HAVE_EXTERNAL_MEMORY
+#if HAVE_EXTERNAL_MEMORY && defined(CONFIG_OPENGL)
     glo_set_current(g_gl_context);
 #endif
 
@@ -196,7 +195,11 @@ static int pgraph_vk_get_framebuffer_surface(NV2AState *d)
     pfifo_kick(d);
     qemu_mutex_unlock(&d->pfifo.lock);
     qemu_event_wait(&d->pgraph.sync_complete);
+#ifdef CONFIG_OPENGL
     return r->display.gl_texture_id;
+#else
+    return r->display.image != VK_NULL_HANDLE ? 1 : 0;
+#endif
 #else
     qemu_mutex_unlock(&d->pfifo.lock);
     pgraph_vk_wait_for_surface_download(surface);

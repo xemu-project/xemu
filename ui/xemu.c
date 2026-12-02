@@ -53,13 +53,19 @@
 
 #include "hw/xbox/smbus.h" // For eject, drive tray
 #include "hw/xbox/nv2a/nv2a.h"
+#ifdef CONFIG_OPENGL
 #include "hw/xbox/nv2a/debug_gl.h"
+#endif
 #include "ui/xemu-notifications.h"
 
 #include <stb_image.h>
 #include <locale.h>
 #include <math.h>
 #include <SDL3/SDL.h>
+#ifdef CONFIG_ANDROID
+#include <SDL3/SDL_main.h>
+#include "xemu-vk.h"
+#endif
 
 #ifdef _WIN32
 #include "xui/win32-dxgi-present.h"
@@ -656,6 +662,7 @@ static void mouse_define(DisplayChangeListener *dcl,
     }
 }
 
+#ifdef CONFIG_OPENGL
 static void xb_surface_gl_create_texture(DisplaySurface *surface)
 {
     assert(QEMU_IS_ALIGNED(surface_stride(surface), surface_bytes_per_pixel(surface)));
@@ -695,6 +702,7 @@ static void xb_surface_gl_create_texture(DisplaySurface *surface)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 }
+#endif
 
 static bool xb_console_gl_check_format(DisplayChangeListener *dcl,
                                        pixman_format_code_t format)
@@ -825,6 +833,43 @@ static void gl_render_frame(struct xemu_console *scon)
         return;
     }
 
+#ifdef CONFIG_ANDROID
+    if (!xemu_vk_begin_frame()) {
+        qatomic_set(&rendering, false);
+        return;
+    }
+
+    GLuint tex = nv2a_get_framebuffer_surface();
+    if (tex != 0) {
+        xemu_vk_blit_nv2a_framebuffer(false);
+    } else if (scon->surface) {
+        xemu_main_loop_lock();
+        if (surface_bytes_per_pixel(scon->surface) == 4) {
+            xemu_vk_blit_vga_pixels(surface_data(scon->surface),
+                                    surface_width(scon->surface),
+                                    surface_height(scon->surface),
+                                    surface_stride(scon->surface), false);
+        }
+        xemu_main_loop_unlock();
+    }
+
+    xemu_snapshots_set_framebuffer_texture(tex, false);
+    xemu_hud_set_framebuffer_texture(tex, false);
+
+    xemu_main_loop_lock();
+    xemu_hud_update();
+    xemu_main_loop_unlock();
+
+    xemu_hud_render();
+
+    if (tex != 0) {
+        nv2a_release_framebuffer_surface();
+    }
+
+    xemu_vk_end_ui_render_pass_and_present();
+    qatomic_set(&rendering, false);
+    return;
+#else
     SDL_GL_MakeCurrent(scon->real_window, scon->winctx);
 
     bool flip_required = false;
@@ -907,11 +952,39 @@ static void gl_render_frame(struct xemu_console *scon)
 #if DEBUG_XEMU_C
     report_stats();
 #endif
+#endif
 }
 
 static bool event_watch_callback(void *userdata, SDL_Event *event)
 {
     struct xemu_console *scon = (struct xemu_console *)userdata;
+
+#ifdef CONFIG_ANDROID
+    static bool paused_by_background = false;
+    if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+        xemu_vk_suspend_surface();
+        xemu_main_loop_lock();
+        if (runstate_is_running()) {
+            vm_stop(RUN_STATE_PAUSED);
+            paused_by_background = true;
+        }
+        xemu_main_loop_unlock();
+        return true;
+    } else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+        xemu_vk_resume_surface(scon->real_window);
+        if (paused_by_background) {
+            xemu_main_loop_lock();
+            vm_start();
+            paused_by_background = false;
+            xemu_main_loop_unlock();
+        }
+        return true;
+    } else if (event->type == SDL_EVENT_WINDOW_RESIZED ||
+               event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+        xemu_vk_request_resize(event->window.data1, event->window.data2);
+        return true;
+    }
+#endif
 
     if (event->type == SDL_EVENT_WINDOW_RESIZED) {
 #ifdef _WIN32
@@ -939,6 +1012,12 @@ static void poll_events(struct xemu_console *scon)
 {
     SDL_Event ev1, *ev = &ev1;
     bool allow_close = true;
+
+#ifdef CONFIG_ANDROID
+    xemu_main_loop_lock();
+    xemu_android_drain_pending_events();
+    xemu_main_loop_unlock();
+#endif
 
     int kbd = 0, mouse = 0;
     xemu_hud_should_capture_kbd_mouse(&kbd, &mouse);
@@ -1021,6 +1100,7 @@ static void display_very_early_init(DisplayOptions *o)
     SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
 
     // Initialize rendering context
+#ifdef CONFIG_OPENGL
     SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
@@ -1033,6 +1113,7 @@ static void display_very_early_init(DisplayOptions *o)
         SDL_GL_CONTEXT_PROFILE_MASK,
         SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+#endif
 
     char *title = g_strdup_printf("xemu | v%s"
 #ifdef XEMU_DEBUG_BUILD
@@ -1074,7 +1155,11 @@ static void display_very_early_init(DisplayOptions *o)
         window_height = min_window_height;
     }
 
+#ifdef CONFIG_ANDROID
+    SDL_WindowFlags window_flags = (SDL_WindowFlags)(SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_FULLSCREEN);
+#else
     SDL_WindowFlags window_flags = (SDL_WindowFlags)(SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+#endif
 
     // Create main window
     m_window = SDL_CreateWindow(
@@ -1086,6 +1171,7 @@ static void display_very_early_init(DisplayOptions *o)
         exit(1);
     }
     g_free(title);
+#ifndef CONFIG_ANDROID
     SDL_SetWindowMinimumSize(m_window, min_window_width, min_window_height);
 
     const SDL_DisplayMode *disp_mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(m_window));
@@ -1093,7 +1179,20 @@ static void display_very_early_init(DisplayOptions *o)
         SDL_SetWindowSize(m_window, min_window_width, min_window_height);
         SDL_SetWindowPosition(m_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     }
+#endif
 
+#ifdef CONFIG_ANDROID
+    g_config.display.renderer = CONFIG_DISPLAY_RENDERER_VULKAN;
+    if (!xemu_vk_init(m_window)) {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
+            "Unable to initialize Vulkan",
+            "Failed to initialize Vulkan swapchain on this Android device.",
+            m_window);
+        SDL_DestroyWindow(m_window);
+        SDL_Quit();
+        exit(1);
+    }
+#else
     m_context = SDL_GL_CreateContext(m_window);
 
     if (m_context != NULL && epoxy_gl_version() < 40) {
@@ -1114,6 +1213,7 @@ static void display_very_early_init(DisplayOptions *o)
         SDL_Quit();
         exit(1);
     }
+#endif
 
     int width, height, channels = 0;
     stbi_set_flip_vertically_on_load(0);
@@ -1129,14 +1229,18 @@ static void display_very_early_init(DisplayOptions *o)
 
     fprintf(stderr, "CPU: %s\n", xemu_get_cpu_info());
     fprintf(stderr, "OS_Version: %s\n", xemu_get_os_info());
+#ifdef CONFIG_OPENGL
     fprintf(stderr, "GL_VENDOR: %s\n", glGetString(GL_VENDOR));
     fprintf(stderr, "GL_RENDERER: %s\n", glGetString(GL_RENDERER));
     fprintf(stderr, "GL_VERSION: %s\n", glGetString(GL_VERSION));
     fprintf(stderr, "GL_SHADING_LANGUAGE_VERSION: %s\n", glGetString(GL_SHADING_LANGUAGE_VERSION));
+#endif
 
     // Initialize offscreen rendering context now
     nv2a_context_init();
+#ifdef CONFIG_OPENGL
     SDL_GL_MakeCurrent(NULL, NULL);
+#endif
 }
 
 static void display_early_init(DisplayOptions *o)
@@ -1144,12 +1248,16 @@ static void display_early_init(DisplayOptions *o)
     assert(o->type == DISPLAY_TYPE_XEMU);
     display_opengl = 1;
 
+#ifdef CONFIG_OPENGL
     SDL_GL_MakeCurrent(m_window, m_context);
     SDL_GL_SetSwapInterval(g_config.display.window.vsync ? 1 : 0);
 #ifdef _WIN32
     win32_dxgi_present_init(m_window);
 #endif
     xemu_hud_init(m_window, m_context);
+#else
+    xemu_hud_init(m_window, NULL);
+#endif
 }
 
 static const DisplayChangeListenerOps dcl_gl_ops = {
@@ -1222,7 +1330,9 @@ static void display_init(DisplayState *ds, DisplayOptions *o)
     }
 
     /* Tell main thread to go ahead and create the app and enter the run loop */
+#ifdef CONFIG_OPENGL
     SDL_GL_MakeCurrent(NULL, NULL);
+#endif
     qemu_sem_post(&display_init_sem);
 }
 
@@ -1236,8 +1346,12 @@ static void display_finalize(void)
 #ifdef _WIN32
     win32_dxgi_present_cleanup();
 #endif
+#ifdef CONFIG_OPENGL
     SDL_GL_MakeCurrent(NULL, NULL);
     SDL_GL_DestroyContext(m_context);
+#elif defined(CONFIG_ANDROID)
+    xemu_vk_cleanup();
+#endif
     SDL_DestroyWindow(m_window);
     SDL_Quit();
 }
@@ -1336,6 +1450,10 @@ int main(int argc, char **argv)
     QemuThread thread;
 
     setlocale(LC_NUMERIC, "C");
+
+#ifdef CONFIG_ANDROID
+    xemu_android_redirect_stdio_to_logcat();
+#endif
 
 #ifdef _WIN32
     if (AttachConsole(ATTACH_PARENT_PROCESS)) {

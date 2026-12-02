@@ -18,20 +18,31 @@
 //
 #pragma once
 
+#include "qemu/osdep.h"
+
 #include <SDL3/SDL.h>
+#ifdef CONFIG_OPENGL
 #include <epoxy/gl.h>
+#else
+#include <stdint.h>
+typedef uint32_t GLuint;
+typedef int32_t GLint;
+#include <volk.h>
+#endif
 #include "ui/xemu-settings.h"
 
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imgui_impl_sdl3.h>
+#ifdef CONFIG_OPENGL
 #include <imgui_impl_opengl3.h>
+#else
+#include <imgui_impl_vulkan.h>
+#endif
 #include <implot.h>
 #include <misc/cpp/imgui_stdlib.h>
 #include <stb_image.h>
-
-#include "qemu/osdep.h"
 
 extern "C" {
 // Include necessary QEMU headers

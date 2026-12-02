@@ -74,10 +74,17 @@ void CompatibilityReporter::Draw()
     }
 
     if (ImGui::IsWindowAppearing()) {
+#ifdef CONFIG_OPENGL
         report.gl_vendor = (const char *)glGetString(GL_VENDOR);
         report.gl_renderer = (const char *)glGetString(GL_RENDERER);
         report.gl_version = (const char *)glGetString(GL_VERSION);
         report.gl_shading_language_version = (const char *)glGetString(GL_SHADING_LANGUAGE_VERSION);
+#else
+        report.gl_vendor = "Vulkan";
+        report.gl_renderer = "Android Vulkan";
+        report.gl_version = "Vulkan";
+        report.gl_shading_language_version = "SPIR-V";
+#endif
         struct xbe *xbe = xemu_get_xbe_info();
         is_xbe_identified = xbe != NULL;
         if (is_xbe_identified) {

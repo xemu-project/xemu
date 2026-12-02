@@ -22,7 +22,9 @@
 #include "xemu-xbe.h"
 
 #include <SDL3/SDL.h>
+#ifdef CONFIG_OPENGL
 #include <epoxy/gl.h>
+#endif
 
 #include "block/aio.h"
 #include "block/block_int.h"
@@ -115,6 +117,7 @@ static void xemu_snapshots_load_data(BlockDriverState *bs_ro,
     offset += 4;
 
     if (thumbnail_size) {
+#ifdef CONFIG_OPENGL
         GLuint thumbnail;
         glGenTextures(1, &thumbnail);
         assert(size >= (offset + thumbnail_size));
@@ -124,6 +127,7 @@ static void xemu_snapshots_load_data(BlockDriverState *bs_ro,
         } else {
             glDeleteTextures(1, &thumbnail);
         }
+#endif
         offset += thumbnail_size;
     }
 
@@ -142,9 +146,11 @@ static void xemu_snapshots_all_load_data(QEMUSnapshotInfo **info,
     if (*data) {
         for (int i = 0; i < xemu_snapshots_len; ++i) {
             g_free((*data)[i].xbe_title_name);
+#ifdef CONFIG_OPENGL
             if ((*data)[i].gl_thumbnail) {
                 glDeleteTextures(1, &((*data)[i].gl_thumbnail));
             }
+#endif
         }
         g_free(*data);
     }

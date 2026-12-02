@@ -54,6 +54,7 @@ static void FileDialogCallbackWrapper(void *userdata,
 // Workaround SDL3 default_location handling:
 // - Linux: only supports folder paths, not file paths as documented
 // - Windows/macOS: directories need trailing separator for proper display
+#ifndef CONFIG_ANDROID
 static std::string NormalizeDefaultLocation(const char *default_location)
 {
     if (!default_location || !*default_location) {
@@ -80,17 +81,38 @@ static std::string NormalizeDefaultLocation(const char *default_location)
     }
     return default_location;
 }
+#endif
+
+#ifdef CONFIG_ANDROID
+#include "../xemu-os-utils.h"
+
+static void AndroidFileDialogCallbackWrapper(void *userdata, const char *path)
+{
+    auto *cb = static_cast<FileDialogCallback *>(userdata);
+    if (path && path[0]) {
+        (*cb)(path);
+    }
+    delete cb;
+}
+#endif
 
 void ShowOpenFileDialog(const SDL_DialogFileFilter *filters, int nfilters,
                         const char *default_location,
                         FileDialogCallback callback)
 {
     auto *cb = new FileDialogCallback(std::move(callback));
+#ifdef CONFIG_ANDROID
+    (void)filters;
+    (void)nfilters;
+    (void)default_location;
+    xemu_android_open_file_dialog(AndroidFileDialogCallbackWrapper, cb);
+#else
     std::string normalized = NormalizeDefaultLocation(default_location);
     SDL_ShowOpenFileDialog(FileDialogCallbackWrapper, cb, xemu_get_window(),
                            filters, nfilters,
                            normalized.empty() ? nullptr : normalized.c_str(),
                            false);
+#endif
 }
 
 void ShowSaveFileDialog(const SDL_DialogFileFilter *filters, int nfilters,
@@ -105,7 +127,16 @@ void ShowSaveFileDialog(const SDL_DialogFileFilter *filters, int nfilters,
 void ShowOpenFolderDialog(const char *default_location,
                           FileDialogCallback callback)
 {
+#ifdef CONFIG_ANDROID
+    (void)default_location;
+    char *pref = SDL_GetPrefPath("xemu", "xemu");
+    if (pref) {
+        callback(pref);
+        SDL_free(pref);
+    }
+#else
     auto *cb = new FileDialogCallback(std::move(callback));
     SDL_ShowOpenFolderDialog(FileDialogCallbackWrapper, cb,
                              xemu_get_window(), default_location, false);
+#endif
 }

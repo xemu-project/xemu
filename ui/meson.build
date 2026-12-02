@@ -47,14 +47,19 @@ if host_os == 'darwin'
   xemu_ss.add(xemu_cocoa)
 endif
 
-if host_os == 'linux'
-  xemu_ss.add([gtk, files('xemu-os-utils-linux.c')])
-elif host_os == 'windows'
-  xemu_ss.add(files('xemu-os-utils-windows.c'))
-elif host_os == 'darwin'
-  xemu_ss.add(files('xemu-os-utils-macos.m'))
+if is_android
+  xemu_ss.add(files('xemu-os-utils-android.c', 'xemu-vk.c'))
+  xemu_ss.add(imgui, implot, stb_image, sdl, volk, vulkan, fa, fpng, json, fatx, tomlplusplus, genconfig)
+else
+  if host_os == 'linux'
+    xemu_ss.add([gtk, files('xemu-os-utils-linux.c')])
+  elif host_os == 'windows'
+    xemu_ss.add(files('xemu-os-utils-windows.c'))
+  elif host_os == 'darwin'
+    xemu_ss.add(files('xemu-os-utils-macos.m'))
+  endif
+  xemu_ss.add(imgui, implot, stb_image, sdl, opengl, fa, fpng, json, fatx, tomlplusplus, genconfig)
 endif
-xemu_ss.add(imgui, implot, stb_image, sdl, opengl, fa, fpng, json, fatx, tomlplusplus, genconfig)
 system_ss.add_all(xemu_ss)
 
 system_ss.add(when: pixman, if_true: files('console-vc.c'), if_false: files('console-vc-stubs.c'))

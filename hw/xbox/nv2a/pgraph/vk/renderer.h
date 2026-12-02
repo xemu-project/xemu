@@ -286,14 +286,16 @@ typedef struct PGRAPHVkDisplayState {
     int width, height;
     int draw_time;
 
-    // OpenGL Interop
+    // OpenGL / Android Vulkan Interop
 #ifdef WIN32
     HANDLE handle;
 #else
     int fd;
 #endif
+#ifdef CONFIG_OPENGL
     GLuint gl_memory_obj;
     GLuint gl_texture_id;
+#endif
 } PGRAPHVkDisplayState;
 
 typedef struct ComputePipelineKey {

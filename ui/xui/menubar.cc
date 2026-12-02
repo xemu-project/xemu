@@ -26,7 +26,9 @@
 #include "debug.hh"
 #include "actions.hh"
 #include "compat.hh"
+#ifdef CONFIG_CURL
 #include "github-issue.hh"
+#endif
 #include "update.hh"
 #include "../xemu-os-utils.h"
 
@@ -238,7 +240,9 @@ void ShowMainMenu()
             ImGui::MenuItem("Report Compatibility...", NULL,
                             &compatibility_reporter_window.is_open);
 
+#ifdef CONFIG_CURL
             ShowReportGitHubIssueMenuItem();
+#endif
 #if defined(_WIN32)
             ImGui::MenuItem("Check for Updates...", NULL, &update_window.is_open);
 #endif

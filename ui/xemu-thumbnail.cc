@@ -35,6 +35,7 @@ void xemu_snapshots_set_framebuffer_texture(GLuint tex, bool flip)
 
 bool xemu_snapshots_load_png_to_texture(GLuint tex, void *buf, size_t size)
 {
+#ifdef CONFIG_OPENGL
     std::vector<uint8_t> pixels;
     unsigned int width, height, channels;
     if (fpng::fpng_decode_memory(buf, size, pixels, width, height, channels,
@@ -53,10 +54,20 @@ bool xemu_snapshots_load_png_to_texture(GLuint tex, void *buf, size_t size)
                  GL_UNSIGNED_BYTE, pixels.data());
 
     return true;
+#else
+    (void)tex;
+    (void)buf;
+    (void)size;
+    return false;
+#endif
 }
 
 void *xemu_snapshots_create_framebuffer_thumbnail_png(size_t *size)
 {
+#ifndef CONFIG_OPENGL
+    (void)size;
+    return NULL;
+#else
     /*
      * Avoids crashing if a snapshot is made on a thread with no GL context
      * Normally, this is not an issue, but it is better to fail safe than assert
@@ -79,4 +90,5 @@ void *xemu_snapshots_create_framebuffer_thumbnail_png(size_t *size)
     memcpy(buf, png.data(), png.size());
     *size = png.size();
     return buf;
+#endif
 }

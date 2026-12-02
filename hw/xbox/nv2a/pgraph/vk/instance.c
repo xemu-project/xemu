@@ -436,6 +436,7 @@ static bool is_device_compatible(VkPhysicalDevice device)
 
 static bool get_display_device_uuid(uint8_t *uuid)
 {
+#ifdef CONFIG_OPENGL
     GLint num_uuids = 0;
 
     if (epoxy_has_gl_extension("GL_EXT_memory_object")) {
@@ -447,6 +448,10 @@ static bool get_display_device_uuid(uint8_t *uuid)
     glGetUnsignedBytei_vEXT(GL_DEVICE_UUID_EXT, 0, uuid);
 
     return true;
+#else
+    (void)uuid;
+    return false;
+#endif
 }
 
 static bool is_display_device(VkPhysicalDevice device,

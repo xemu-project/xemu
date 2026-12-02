@@ -22,13 +22,17 @@
 #include "qemu/thread.h"
 #include "hw/xbox/nv2a/nv2a_int.h"
 
+#ifdef CONFIG_OPENGL
 #include "gloffscreen.h"
 
 static GloContext *g_null_gl_context;
+#endif
 
 static void early_context_init(void)
 {
+#ifdef CONFIG_OPENGL
     g_null_gl_context = glo_context_create();
+#endif
 }
 
 static void pgraph_null_init(NV2AState *d, Error **errp)
@@ -43,11 +47,13 @@ static void pgraph_null_finalize(NV2AState *d)
     PGRAPHState *pg = &d->pgraph;
     PGRAPHNullState *r = pg->null_renderer_state;
     if (r) {
+#ifdef CONFIG_OPENGL
         if (r->blank_texture) {
             glo_set_current(g_null_gl_context);
             glDeleteTextures(1, &r->blank_texture);
             glo_set_current(NULL);
         }
+#endif
         g_free(r);
         pg->null_renderer_state = NULL;
     }
@@ -144,6 +150,7 @@ static void pgraph_null_surface_update(NV2AState *d, bool upload,
 
 static int pgraph_null_get_framebuffer_surface(NV2AState *d)
 {
+#ifdef CONFIG_OPENGL
     PGRAPHState *pg = &d->pgraph;
     PGRAPHNullState *r = pg->null_renderer_state;
     if (r) {
@@ -159,7 +166,9 @@ static int pgraph_null_get_framebuffer_surface(NV2AState *d)
 
         return r->blank_texture;
     }
-
+#else
+    (void)d;
+#endif
     return 0;
 }
 

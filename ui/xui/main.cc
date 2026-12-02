@@ -17,8 +17,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 //
 
-#include <SDL3/SDL.h>
-#include <epoxy/gl.h>
+#include "common.hh"
+#ifndef CONFIG_OPENGL
+#include "../xemu-vk.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -144,8 +146,31 @@ void xemu_hud_init(SDL_Window* window, void* sdl_gl_context)
     io.IniFilename = NULL;
 
     // Setup Platform/Renderer bindings
+#ifdef CONFIG_OPENGL
     ImGui_ImplSDL3_InitForOpenGL(window, sdl_gl_context);
     ImGui_ImplOpenGL3_Init("#version 150");
+#else
+    (void)sdl_gl_context;
+    ImGui_ImplSDL3_InitForVulkan(window);
+    ImGui_ImplVulkan_LoadFunctions(
+        [](const char *function_name, void *user_data) -> PFN_vkVoidFunction {
+            return vkGetInstanceProcAddr(static_cast<VkInstance>(user_data),
+                                         function_name);
+        },
+        xemu_vk_get_instance());
+    ImGui_ImplVulkan_InitInfo vk_info = {};
+    vk_info.Instance = xemu_vk_get_instance();
+    vk_info.PhysicalDevice = xemu_vk_get_physical_device();
+    vk_info.Device = xemu_vk_get_device();
+    vk_info.QueueFamily = xemu_vk_get_queue_family();
+    vk_info.Queue = xemu_vk_get_queue();
+    vk_info.DescriptorPool = xemu_vk_get_descriptor_pool();
+    vk_info.RenderPass = xemu_vk_get_render_pass();
+    vk_info.MinImageCount = xemu_vk_get_min_image_count();
+    vk_info.ImageCount = xemu_vk_get_image_count();
+    vk_info.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    ImGui_ImplVulkan_Init(&vk_info);
+#endif
     ImPlot::CreateContext();
 
 #if defined(_WIN32)
@@ -161,7 +186,14 @@ void xemu_hud_init(SDL_Window* window, void* sdl_gl_context)
 
 void xemu_hud_cleanup(void)
 {
+#ifdef CONFIG_OPENGL
     ImGui_ImplOpenGL3_Shutdown();
+#else
+    if (xemu_vk_get_device() != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(xemu_vk_get_device());
+    }
+    ImGui_ImplVulkan_Shutdown();
+#endif
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
 }
@@ -203,6 +235,7 @@ void xemu_hud_update(void)
         g_last_scale = g_viewport_mgr.m_scale;
     }
 
+#ifdef CONFIG_OPENGL
     if (!first_boot_window.is_open) {
         int ww, wh;
         SDL_GetWindowSizeInPixels(xemu_get_window(), &ww, &wh);
@@ -210,6 +243,9 @@ void xemu_hud_update(void)
     }
 
     ImGui_ImplOpenGL3_NewFrame();
+#else
+    ImGui_ImplVulkan_NewFrame();
+#endif
     io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
     ImGui_ImplSDL3_NewFrame();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
@@ -325,6 +361,7 @@ void xemu_hud_update(void)
 void xemu_hud_render()
 {
     ImGui::Render();
+#ifdef CONFIG_OPENGL
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
     if (g_vsync != g_config.display.window.vsync) {
@@ -336,4 +373,12 @@ void xemu_hud_render()
         SaveScreenshot(g_tex, g_flip_req);
         g_screenshot_pending = false;
     }
+#else
+    xemu_vk_begin_ui_render_pass();
+    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(),
+                                    xemu_vk_get_current_cmd());
+    if (g_screenshot_pending) {
+        g_screenshot_pending = false;
+    }
+#endif
 }

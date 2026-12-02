@@ -20,7 +20,13 @@
 #include "renderer.h"
 #include <math.h>
 
+#ifdef CONFIG_OPENGL
 #include "hw/xbox/nv2a/debug_gl.h"
+#endif
+#ifdef CONFIG_ANDROID
+#include "ui/xemu-vk.h"
+#include <unistd.h>
+#endif
 
 static uint8_t *convert_texture_data__CR8YB8CB8YA8(uint8_t *data_out,
                                                    const uint8_t *data_in,
@@ -544,6 +550,7 @@ static void destroy_current_display_image(PGRAPHState *pg)
     destroy_frame_buffer(pg);
 
 #if HAVE_EXTERNAL_MEMORY
+#ifdef CONFIG_OPENGL
     glDeleteTextures(1, &d->gl_texture_id);
     d->gl_texture_id = 0;
 
@@ -553,6 +560,13 @@ static void destroy_current_display_image(PGRAPHState *pg)
 #ifdef WIN32
     CloseHandle(d->handle);
     d->handle = 0;
+#endif
+#elif defined(CONFIG_ANDROID)
+    xemu_vk_clear_nv2a_external_image();
+    if (d->fd >= 0) {
+        close(d->fd);
+        d->fd = -1;
+    }
 #endif
 #endif
 
@@ -580,10 +594,10 @@ static void create_display_image(PGRAPHState *pg, int width, int height)
         destroy_current_display_image(pg);
     }
 
-    const GLint gl_internal_format = GL_RGBA8;
     bool use_optimal_tiling = true;
 
-#if HAVE_EXTERNAL_MEMORY
+#if HAVE_EXTERNAL_MEMORY && defined(CONFIG_OPENGL)
+    const GLint gl_internal_format = GL_RGBA8;
     GLint num_tiling_types;
     glGetInternalformativ(GL_TEXTURE_2D, gl_internal_format,
                           GL_NUM_TILING_TYPES_EXT, 1, &num_tiling_types);
@@ -614,7 +628,8 @@ static void create_display_image(PGRAPHState *pg, int width, int height)
         .format = VK_FORMAT_R8G8B8A8_UNORM,
         .tiling = use_optimal_tiling ? VK_IMAGE_TILING_OPTIMAL : VK_IMAGE_TILING_LINEAR,
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
         .samples = VK_SAMPLE_COUNT_1_BIT,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
@@ -695,14 +710,23 @@ static void create_display_image(PGRAPHState *pg, int width, int height)
     };
     VK_CHECK(vkGetMemoryFdKHR(r->device, &fd_info, &d->fd));
 
+#ifdef CONFIG_OPENGL
     glCreateMemoryObjectsEXT(1, &d->gl_memory_obj);
     glImportMemoryFdEXT(d->gl_memory_obj, memory_requirements.size,
                         GL_HANDLE_TYPE_OPAQUE_FD_EXT, d->fd);
     assert(glIsMemoryObjectEXT(d->gl_memory_obj));
     ASSERT_NO_GL_ERROR();
+#elif defined(CONFIG_ANDROID)
+    xemu_vk_set_nv2a_external_image(d->fd, image_create_info.extent.width,
+                                    image_create_info.extent.height,
+                                    image_create_info.format,
+                                    memory_requirements.size,
+                                    use_optimal_tiling);
+#endif
 
 #endif // WIN32
 
+#ifdef CONFIG_OPENGL
     glGenTextures(1, &d->gl_texture_id);
     glBindTexture(GL_TEXTURE_2D, d->gl_texture_id);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -714,6 +738,7 @@ static void create_display_image(PGRAPHState *pg, int width, int height)
                          image_create_info.extent.width,
                          image_create_info.extent.height, d->gl_memory_obj, 0);
     ASSERT_NO_GL_ERROR();
+#endif
 
 #endif // HAVE_EXTERNAL_MEMORY
 
@@ -992,9 +1017,14 @@ static void render_display(PGRAPHState *pg, SurfaceBinding *surface)
                                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
     pgraph_vk_transition_image_layout(pg, cmd, disp->image,
-                                      VK_FORMAT_R8G8B8_UNORM,
+                                      VK_FORMAT_R8G8B8A8_UNORM,
                                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+#ifdef CONFIG_ANDROID
+                                      VK_IMAGE_LAYOUT_GENERAL
+#else
+                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+#endif
+                                      );
 
     pgraph_vk_end_debug_marker(r, cmd);
     pgraph_vk_end_single_time_commands(pg, cmd);
@@ -1036,6 +1066,9 @@ static void destroy_surface_sampler(PGRAPHState *pg)
 
 void pgraph_vk_init_display(PGRAPHState *pg)
 {
+#ifndef WIN32
+    pg->vk_renderer_state->display.fd = -1;
+#endif
     create_descriptor_pool(pg);
     create_descriptor_set_layout(pg);
     create_descriptor_sets(pg);

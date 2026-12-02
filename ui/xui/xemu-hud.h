@@ -24,7 +24,13 @@
 #define XEMU_HUD_H
 
 #include <SDL3/SDL.h>
+#ifdef CONFIG_OPENGL
 #include <epoxy/gl.h>
+#else
+#include <stdint.h>
+typedef uint32_t GLuint;
+typedef int32_t GLint;
+#endif
 
 #ifdef __cplusplus
 extern "C" {

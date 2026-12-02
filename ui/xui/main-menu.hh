@@ -28,10 +28,12 @@
 #include "../xemu-controllers.h"
 #include "ui/xemu-input.h"
 
+#ifdef CONFIG_PCAP
 extern "C" {
 #include "net/pcap.h"
 #undef snprintf  // FIXME
 }
+#endif
 
 class MainMenuTabView
 {
@@ -83,7 +85,9 @@ public:
     std::string m_description;
     std::string m_friendly_name;
 
+#ifdef CONFIG_PCAP
     NetworkInterface(pcap_if_t *pcap_desc, char *_friendlyname = NULL);
+#endif
 };
 
 class NetworkInterfaceManager

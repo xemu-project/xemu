@@ -19,6 +19,7 @@
 #include "ui/xemu-widescreen.h"
 #include "gl-helpers.hh"
 #include "common.hh"
+#ifdef CONFIG_OPENGL
 #include "data/controller_mask.png.h"
 #include "data/controller_mask_s.png.h"
 #include "data/logo_sdf.png.h"
@@ -1054,3 +1055,76 @@ void SaveScreenshot(GLuint tex, bool flip)
         free(msg);
     }
 }
+#else
+#include <algorithm>
+
+GLint Fbo::vp[4] = { 0, 0, 0, 0 };
+GLint Fbo::original_fbo = 0;
+bool Fbo::blend = false;
+
+Fbo *controller_fbo = nullptr, *xmu_fbo = nullptr, *logo_fbo = nullptr;
+GLuint g_icon_tex = 0;
+
+Fbo::Fbo(int width, int height) : w(width), h(height), fbo(0), tex(0) {}
+Fbo::~Fbo() {}
+void Fbo::Target() {}
+void Fbo::Restore() {}
+
+void InitCustomRendering(void) {}
+void RenderLogo(uint32_t time) { (void)time; }
+void RenderController(float frame_x, float frame_y, uint32_t primary_color,
+                      uint32_t secondary_color, ControllerState *state)
+{
+    (void)frame_x; (void)frame_y; (void)primary_color; (void)secondary_color;
+    (void)state;
+}
+void RenderControllerPort(float frame_x, float frame_y, int i,
+                          uint32_t port_color)
+{
+    (void)frame_x; (void)frame_y; (void)i; (void)port_color;
+}
+void RenderXmu(float frame_x, float frame_y, uint32_t primary_color,
+               uint32_t secondary_color)
+{
+    (void)frame_x; (void)frame_y; (void)primary_color; (void)secondary_color;
+}
+void RenderFramebuffer(GLint tex, int width, int height, bool flip)
+{
+    (void)tex; (void)width; (void)height; (void)flip;
+}
+void RenderFramebuffer(GLint tex, int width, int height, bool flip, float scale[2])
+{
+    (void)tex; (void)width; (void)height; (void)flip; (void)scale;
+}
+bool RenderFramebufferToPng(GLuint tex, bool flip, std::vector<uint8_t> &png,
+                            int max_width, int max_height)
+{
+    (void)tex; (void)flip; (void)png; (void)max_width; (void)max_height;
+    return false;
+}
+void SaveScreenshot(GLuint tex, bool flip)
+{
+    (void)tex; (void)flip;
+}
+void ScaleDimensions(int src_width, int src_height, int max_width,
+                     int max_height, int *out_width, int *out_height)
+{
+    if (!out_width || !out_height) {
+        return;
+    }
+    if (src_width <= 0 || src_height <= 0) {
+        *out_width = 0;
+        *out_height = 0;
+        return;
+    }
+    double scale = 1.0;
+    if (max_width > 0 && src_width > max_width) {
+        scale = std::min(scale, (double)max_width / src_width);
+    }
+    if (max_height > 0 && src_height > max_height) {
+        scale = std::min(scale, (double)max_height / src_height);
+    }
+    *out_width = (int)(src_width * scale);
+    *out_height = (int)(src_height * scale);
+}
+#endif

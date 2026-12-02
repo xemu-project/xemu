@@ -851,6 +851,7 @@ void MainMenuAudioView::Draw()
 
 }
 
+#ifdef CONFIG_PCAP
 NetworkInterface::NetworkInterface(pcap_if_t *pcap_desc, char *_friendlyname)
 {
     m_pcap_name = pcap_desc->name;
@@ -864,6 +865,7 @@ NetworkInterface::NetworkInterface(pcap_if_t *pcap_desc, char *_friendlyname)
         m_friendly_name = m_description;
     }
 }
+#endif
 
 NetworkInterfaceManager::NetworkInterfaceManager()
 {
@@ -873,6 +875,7 @@ NetworkInterfaceManager::NetworkInterfaceManager()
 
 void NetworkInterfaceManager::Refresh(void)
 {
+#ifdef CONFIG_PCAP
     pcap_if_t *alldevs, *iter;
     char err[PCAP_ERRBUF_SIZE];
 
@@ -910,6 +913,10 @@ void NetworkInterfaceManager::Refresh(void)
     }
 
     pcap_freealldevs(alldevs);
+#else
+    m_ifaces.clear();
+    m_current_iface = NULL;
+#endif
 }
 
 void NetworkInterfaceManager::Select(NetworkInterface &iface)
@@ -1191,13 +1198,16 @@ bool MainMenuSnapshotsView::BigSnapshotButton(QEMUSnapshotInfo *snapshot,
 
     // Snapshot thumbnail
     GLuint thumbnail = data->gl_thumbnail ? data->gl_thumbnail : g_icon_tex;
-    int thumbnail_width, thumbnail_height;
+    int thumbnail_width = XEMU_SNAPSHOT_THUMBNAIL_WIDTH;
+    int thumbnail_height = XEMU_SNAPSHOT_THUMBNAIL_HEIGHT;
+#ifdef CONFIG_OPENGL
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, thumbnail);
     glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH,
                              &thumbnail_width);
     glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT,
                              &thumbnail_height);
+#endif
 
     // Draw black background behind thumbnail
     ImVec2 thumbnail_min(p0.x + thumbnail_pos.x, p0.y + thumbnail_pos.y);
@@ -1617,11 +1627,18 @@ void MainMenuAboutView::Draw()
 
     static const char *sys_info_text = NULL;
     if (sys_info_text == NULL) {
+#ifdef CONFIG_OPENGL
         const char *gl_shader_version =
             (const char *)glGetString(GL_SHADING_LANGUAGE_VERSION);
         const char *gl_version = (const char *)glGetString(GL_VERSION);
         const char *gl_renderer = (const char *)glGetString(GL_RENDERER);
         const char *gl_vendor = (const char *)glGetString(GL_VENDOR);
+#else
+        const char *gl_shader_version = "SPIR-V";
+        const char *gl_version = "Vulkan";
+        const char *gl_renderer = "Android Vulkan";
+        const char *gl_vendor = "Vulkan";
+#endif
         sys_info_text = g_strdup_printf(
             "CPU:          %s\nOS Platform:  %s\nOS Version:   "
             "%s\nManufacturer: %s\n"
