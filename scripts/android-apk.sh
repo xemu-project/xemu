@@ -36,7 +36,10 @@ RES_ZIP="$WORK_DIR/res.zip"
   --dir "$PROJECT_DIR/android/app/src/main/res" \
   -o "$RES_ZIP"
 
-echo ">>> Linking AndroidManifest.xml + resources with aapt2 (minSdk=36, targetSdk=37)"
+VERSION_CODE="${ANDROID_VERSION_CODE:-$(git -C "$PROJECT_DIR" rev-list --count HEAD 2>/dev/null || echo 100)}"
+SHORT_SHA="$(git -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo dev)"
+VERSION_NAME="${ANDROID_VERSION_NAME:-0.8.139-android-${SHORT_SHA}}"
+echo ">>> Linking AndroidManifest.xml + resources with aapt2 (minSdk=36, targetSdk=37, versionCode=$VERSION_CODE, versionName=$VERSION_NAME)"
 sed 's/<manifest /<manifest package="app.xemu.xemu" /' \
   "$PROJECT_DIR/android/app/src/main/AndroidManifest.xml" > "$WORK_DIR/AndroidManifest.xml"
 "$BUILD_TOOLS/aapt2" link \
@@ -44,8 +47,8 @@ sed 's/<manifest /<manifest package="app.xemu.xemu" /' \
   -I "$PLATFORM_JAR" \
   --min-sdk-version 36 \
   --target-sdk-version 37 \
-  --version-code 1 \
-  --version-name "0.8.0-android" \
+  --version-code "$VERSION_CODE" \
+  --version-name "$VERSION_NAME" \
   -o "$APK_UNSIGNED" \
   "$RES_ZIP"
 
