@@ -962,6 +962,7 @@ static bool event_watch_callback(void *userdata, SDL_Event *event)
 #ifdef CONFIG_ANDROID
     static bool paused_by_background = false;
     if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+        xemu_settings_save();
         xemu_vk_suspend_surface();
         xemu_main_loop_lock();
         if (runstate_is_running()) {

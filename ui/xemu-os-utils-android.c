@@ -21,6 +21,7 @@
 #include "qemu/osdep.h"
 #include "xemu-os-utils.h"
 #include "xemu-input.h"
+#include "xemu-settings.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_system.h>
@@ -282,6 +283,7 @@ void xemu_android_drain_pending_events(void)
 
     if (cb) {
         cb(userdata, picked_path);
+        xemu_settings_save();
     }
     g_free(picked_path);
 

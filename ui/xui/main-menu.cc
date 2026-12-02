@@ -1595,22 +1595,26 @@ void MainMenuSystemView::Draw()
                    xemu_settings_set_string(&g_config.sys.files.bootrom_path, path);
                    m_dirty = true;
                    g_main_menu.UpdateAboutViewConfigInfo();
+                   xemu_settings_save();
                });
     FilePicker("Flash ROM (BIOS)", g_config.sys.files.flashrom_path,
                rom_file_filters, 3, false, [this](const char *path) {
                    xemu_settings_set_string(&g_config.sys.files.flashrom_path, path);
                    m_dirty = true;
                    g_main_menu.UpdateAboutViewConfigInfo();
+                   xemu_settings_save();
                });
     FilePicker("Hard Disk", g_config.sys.files.hdd_path,
                qcow_file_filters, 2, false, [this](const char *path) {
                    xemu_settings_set_string(&g_config.sys.files.hdd_path, path);
                    m_dirty = true;
+                   xemu_settings_save();
                });
     FilePicker("EEPROM", g_config.sys.files.eeprom_path,
                rom_file_filters, 3, false, [this](const char *path) {
                    xemu_settings_set_string(&g_config.sys.files.eeprom_path, path);
                    m_dirty = true;
+                   xemu_settings_save();
                });
 }
 
