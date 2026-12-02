@@ -127,15 +127,11 @@ void ShowSaveFileDialog(const SDL_DialogFileFilter *filters, int nfilters,
 void ShowOpenFolderDialog(const char *default_location,
                           FileDialogCallback callback)
 {
+    auto *cb = new FileDialogCallback(std::move(callback));
 #ifdef CONFIG_ANDROID
     (void)default_location;
-    char *pref = SDL_GetPrefPath("xemu", "xemu");
-    if (pref) {
-        callback(pref);
-        SDL_free(pref);
-    }
+    xemu_android_open_folder_dialog(AndroidFileDialogCallbackWrapper, cb);
 #else
-    auto *cb = new FileDialogCallback(std::move(callback));
     SDL_ShowOpenFolderDialog(FileDialogCallbackWrapper, cb,
                              xemu_get_window(), default_location, false);
 #endif

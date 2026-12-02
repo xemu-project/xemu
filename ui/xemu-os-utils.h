@@ -29,6 +29,7 @@ const char *xemu_get_os_info(void);
 #ifdef CONFIG_ANDROID
 typedef void (*xemu_android_file_cb)(void *userdata, const char *path);
 void xemu_android_open_file_dialog(xemu_android_file_cb cb, void *userdata);
+void xemu_android_open_folder_dialog(xemu_android_file_cb cb, void *userdata);
 void xemu_android_redirect_stdio_to_logcat(void);
 void xemu_android_drain_pending_events(void);
 #endif

@@ -10,10 +10,13 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
@@ -42,14 +45,17 @@ import java.util.List;
  * Main Android Activity for xemu.
  *
  * Extends SDL3's SDLActivity, loads libxemu.so (resolving uncompressed
- * 16KB-aligned libs directly from the APK), bridges Android SAF file picking,
- * hosts a toggleable virtual Xbox touch gamepad overlay, and provides a
- * built-in crash & log viewer with Copy/Share support.
+ * 16KB-aligned libs directly from the APK), bridges Android SAF file/folder
+ * picking and All Files Access, hosts a toggleable virtual Xbox touch gamepad
+ * overlay, and provides a built-in crash & log viewer with Copy/Share support.
  */
 public class XemuActivity extends SDLActivity {
     private static final String TAG = "XemuActivity";
     private static final int REQ_OPEN_DOCUMENT = 1001;
+    private static final int REQ_OPEN_DOCUMENT_TREE = 1002;
     private static final long SMALL_FILE_COPY_THRESHOLD_BYTES = 16L * 1024L * 1024L;
+    private static final Uri DOWNLOADS_INITIAL_URI = Uri.parse(
+            "content://com.android.externalstorage.documents/document/primary%3ADownload");
 
     private final List<ParcelFileDescriptor> openSafFds = new ArrayList<>();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
@@ -101,6 +107,7 @@ public class XemuActivity extends SDLActivity {
         setupOverlays();
         scheduleControllerPoll();
         checkPreviousCrashLog();
+        checkStoragePermission();
     }
 
     @Override
@@ -286,6 +293,27 @@ public class XemuActivity extends SDLActivity {
         });
         bar.addView(padBtn, padLp);
 
+        TextView filesBtn = new TextView(this);
+        filesBtn.setText("FILES");
+        filesBtn.setTextSize(11f);
+        filesBtn.setTextColor(0xCCFFFFFF);
+        filesBtn.setBackgroundColor(0x55000000);
+        filesBtn.setPadding(18, 8, 18, 8);
+        LinearLayout.LayoutParams filesLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        filesLp.setMargins(10, 0, 0, 0);
+        filesBtn.setOnClickListener(v -> {
+            if (Environment.isExternalStorageManager()) {
+                Toast.makeText(this,
+                        "All files access granted (Download folder ready)",
+                        Toast.LENGTH_SHORT).show();
+            } else {
+                openAllFilesAccessSettings();
+            }
+        });
+        bar.addView(filesBtn, filesLp);
+
         FrameLayout.LayoutParams barParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -313,6 +341,33 @@ public class XemuActivity extends SDLActivity {
         }, 1500);
     }
 
+    private void checkStoragePermission() {
+        if (!Environment.isExternalStorageManager()) {
+            uiHandler.postDelayed(() -> {
+                if (isFinishing() || Environment.isExternalStorageManager()) {
+                    return;
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle("Allow Access to Game & Download Files")
+                        .setMessage("To pick Xbox games (.xiso), BIOS, and game directories directly from your Download folder and save their paths in xemu, grant \"All files access\" for xemu.")
+                        .setPositiveButton("Grant Access", (d, w) -> openAllFilesAccessSettings())
+                        .setNegativeButton("Later", null)
+                        .show();
+            }, 900);
+        }
+    }
+
+    private void openAllFilesAccessSettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+            intent.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Exception e) {
+            Intent intent = new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
+            startActivity(intent);
+        }
+    }
+
     /**
      * Called from native code (ui/xemu-os-utils-android.c) via JNI when the
      * user clicks a file picker in xemu's ImGui settings or Load Disc menu.
@@ -322,10 +377,31 @@ public class XemuActivity extends SDLActivity {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("*/*");
+            intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DOWNLOADS_INITIAL_URI);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                     | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                     | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             startActivityForResult(intent, REQ_OPEN_DOCUMENT);
+        });
+    }
+
+    /**
+     * Called from native code (ui/xemu-os-utils-android.c) via JNI when the
+     * user clicks a folder picker (e.g. Game Directory) in xemu's ImGui settings.
+     */
+    public void openFolderPicker() {
+        runOnUiThread(() -> {
+            if (!Environment.isExternalStorageManager()) {
+                Toast.makeText(this,
+                        "Tip: Tap FILES to grant All Files Access so xemu can read your chosen folder",
+                        Toast.LENGTH_LONG).show();
+            }
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DOWNLOADS_INITIAL_URI);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(intent, REQ_OPEN_DOCUMENT_TREE);
         });
     }
 
@@ -345,10 +421,74 @@ public class XemuActivity extends SDLActivity {
             nativeOnFilePicked(resolvedPath);
             return;
         }
+        if (requestCode == REQ_OPEN_DOCUMENT_TREE) {
+            String resolvedPath = "";
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                Uri uri = data.getData();
+                try {
+                    getContentResolver().takePersistableUriPermission(
+                            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                } catch (SecurityException ignored) {
+                }
+                resolvedPath = resolveExternalStorageUriToPosixPath(uri, true);
+                if (resolvedPath == null || resolvedPath.isEmpty()) {
+                    File dl = Environment.getExternalStoragePublicDirectory(
+                            Environment.DIRECTORY_DOWNLOADS);
+                    resolvedPath = dl != null ? dl.getAbsolutePath() : "";
+                }
+            }
+            nativeOnFilePicked(resolvedPath);
+            return;
+        }
         super.onActivityResult(requestCode, resultCode, data);
     }
 
+    private String resolveExternalStorageUriToPosixPath(Uri uri, boolean isTree) {
+        try {
+            String authority = uri.getAuthority();
+            if ("com.android.externalstorage.documents".equals(authority)) {
+                String docId = isTree
+                        ? DocumentsContract.getTreeDocumentId(uri)
+                        : DocumentsContract.getDocumentId(uri);
+                if (docId != null) {
+                    int colon = docId.indexOf(':');
+                    String volume = colon >= 0 ? docId.substring(0, colon) : docId;
+                    String relPath = colon >= 0 ? docId.substring(colon + 1) : "";
+                    String baseDir;
+                    if ("primary".equalsIgnoreCase(volume)) {
+                        baseDir = Environment.getExternalStorageDirectory().getAbsolutePath();
+                    } else {
+                        baseDir = "/storage/" + volume;
+                    }
+                    File target = relPath.isEmpty() ? new File(baseDir) : new File(baseDir, relPath);
+                    if (isTree || (Environment.isExternalStorageManager() && target.exists() && target.canRead())) {
+                        return target.getAbsolutePath();
+                    }
+                }
+            } else if (!isTree && "com.android.providers.downloads.documents".equals(authority)) {
+                String docId = DocumentsContract.getDocumentId(uri);
+                if (docId != null && docId.startsWith("raw:")) {
+                    File target = new File(docId.substring(4));
+                    if (Environment.isExternalStorageManager() && target.exists() && target.canRead()) {
+                        return target.getAbsolutePath();
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not resolve external storage URI directly: " + uri, e);
+        }
+        return null;
+    }
+
     private String resolveSafUriToPosixPath(Uri uri) {
+        // Prefer real persistent POSIX path (e.g. /storage/emulated/0/Download/...)
+        // when All Files Access is granted so paths survive app restarts in xemu.toml.
+        String directPath = resolveExternalStorageUriToPosixPath(uri, false);
+        if (directPath != null && !directPath.isEmpty()) {
+            return directPath;
+        }
+
         String displayName = "picked_file.bin";
         long fileSize = -1;
 

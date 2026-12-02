@@ -178,7 +178,8 @@ static void *g_picker_userdata = NULL;
 static bool g_picker_ready = false;
 static char *g_picker_result_path = NULL;
 
-void xemu_android_open_file_dialog(xemu_android_file_cb cb, void *userdata)
+static void android_launch_picker(const char *java_method_name,
+                                  xemu_android_file_cb cb, void *userdata)
 {
     pthread_mutex_lock(&g_picker_lock);
     g_picker_cb = cb;
@@ -195,12 +196,22 @@ void xemu_android_open_file_dialog(xemu_android_file_cb cb, void *userdata)
     }
 
     jclass cls = (*env)->GetObjectClass(env, activity);
-    jmethodID mid = (*env)->GetMethodID(env, cls, "openDocumentPicker", "()V");
+    jmethodID mid = (*env)->GetMethodID(env, cls, java_method_name, "()V");
     if (mid) {
         (*env)->CallVoidMethod(env, activity, mid);
     }
     (*env)->DeleteLocalRef(env, cls);
     (*env)->DeleteLocalRef(env, activity);
+}
+
+void xemu_android_open_file_dialog(xemu_android_file_cb cb, void *userdata)
+{
+    android_launch_picker("openDocumentPicker", cb, userdata);
+}
+
+void xemu_android_open_folder_dialog(xemu_android_file_cb cb, void *userdata)
+{
+    android_launch_picker("openFolderPicker", cb, userdata);
 }
 
 JNIEXPORT void JNICALL
