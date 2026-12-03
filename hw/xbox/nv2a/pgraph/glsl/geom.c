@@ -118,6 +118,7 @@ MString *pgraph_glsl_gen_geom(const GeomState *state, GenGeomGlslOptions opts)
     bool need_triz = false;
     bool need_quadz = false;
     bool need_linez = false;
+    bool need_emit_triangle = false;
     const char *layout_in = NULL;
     const char *layout_out = NULL;
     const char *body = NULL;
@@ -152,12 +153,10 @@ MString *pgraph_glsl_gen_geom(const GeomState *state, GenGeomGlslOptions opts)
         need_triz = true;
         layout_in = "layout(triangles) in;\n";
         if (polygon_mode == POLY_MODE_FILL) {
+            need_emit_triangle = true;
             layout_out = "layout(triangle_strip, max_vertices = 3) out;\n";
             body = "  mat4 pz = calc_triz(v[0], v[1], v[2]);\n"
-                   "  emit_vertex(v[0], pz);\n"
-                   "  emit_vertex(v[1], pz);\n"
-                   "  emit_vertex(v[2], pz);\n"
-                   "  EndPrimitive();\n";
+                   "  emit_triangle(v[0], v[1], v[2], pz);\n";
         } else if (polygon_mode == POLY_MODE_LINE) {
             need_linez = true;
             layout_out = "layout(line_strip, max_vertices = 6) out;\n";
@@ -182,17 +181,12 @@ MString *pgraph_glsl_gen_geom(const GeomState *state, GenGeomGlslOptions opts)
         need_quadz = true;
         layout_in = "layout(lines_adjacency) in;\n";
         if (polygon_mode == POLY_MODE_FILL) {
+            need_emit_triangle = true;
             layout_out = "layout(triangle_strip, max_vertices = 6) out;\n";
             body = "  mat4 pz, pz2;\n"
                    "  calc_quadz(0, 1, 2, 3, pz, pz2);\n"
-                   "  emit_vertex(1, pz);\n"
-                   "  emit_vertex(2, pz);\n"
-                   "  emit_vertex(0, pz);\n"
-                   "  EndPrimitive();\n"
-                   "  emit_vertex(2, pz2);\n"
-                   "  emit_vertex(3, pz2);\n"
-                   "  emit_vertex(0, pz2);\n"
-                   "  EndPrimitive();\n";
+                   "  emit_triangle(1, 2, 0, pz);\n"
+                   "  emit_triangle(2, 3, 0, pz2);\n";
         } else if (polygon_mode == POLY_MODE_LINE) {
             need_linez = true;
             layout_out = "layout(line_strip, max_vertices = 8) out;\n";
@@ -222,18 +216,13 @@ MString *pgraph_glsl_gen_geom(const GeomState *state, GenGeomGlslOptions opts)
         need_quadz = true;
         layout_in = "layout(lines_adjacency) in;\n";
         if (polygon_mode == POLY_MODE_FILL) {
+            need_emit_triangle = true;
             layout_out = "layout(triangle_strip, max_vertices = 6) out;\n";
             body = "  if ((gl_PrimitiveIDIn & 1) != 0) { return; }\n"
                    "  mat4 pz, pz2;\n"
                    "  calc_quadz(2, 0, 1, 3, pz, pz2);\n"
-                   "  emit_vertex(0, pz);\n"
-                   "  emit_vertex(1, pz);\n"
-                   "  emit_vertex(2, pz);\n"
-                   "  EndPrimitive();\n"
-                   "  emit_vertex(2, pz2);\n"
-                   "  emit_vertex(1, pz2);\n"
-                   "  emit_vertex(3, pz2);\n"
-                   "  EndPrimitive();\n";
+                   "  emit_triangle(0, 1, 2, pz);\n"
+                   "  emit_triangle(2, 1, 3, pz2);\n";
         } else if (polygon_mode == POLY_MODE_LINE) {
             need_linez = true;
             layout_out = "layout(line_strip, max_vertices = 8) out;\n";
@@ -264,13 +253,11 @@ MString *pgraph_glsl_gen_geom(const GeomState *state, GenGeomGlslOptions opts)
         if (polygon_mode == POLY_MODE_FILL) {
             provoking_index = "v[2]";
             need_triz = true;
+            need_emit_triangle = true;
             layout_in = "layout(triangles) in;\n";
             layout_out = "layout(triangle_strip, max_vertices = 3) out;\n";
             body = "  mat4 pz = calc_triz(v[0], v[1], v[2]);\n"
-                   "  emit_vertex(v[0], pz);\n"
-                   "  emit_vertex(v[1], pz);\n"
-                   "  emit_vertex(v[2], pz);\n"
-                   "  EndPrimitive();\n";
+                   "  emit_triangle(v[0], v[1], v[2], pz);\n";
         } else if (polygon_mode == POLY_MODE_LINE) {
             provoking_index = "0";
             need_linez = true;
@@ -415,6 +402,32 @@ MString *pgraph_glsl_gen_geom(const GeomState *state, GenGeomGlslOptions opts)
                 "  return mat4(v_vtxPos[i0], v_vtxPos[i1], v_vtxPos[i2], dz, vec3(0.0));\n"
                 "}\n");
         }
+    }
+
+    if (need_emit_triangle) {
+        mstring_append(
+            output,
+            // Triangles with coincident screen-space vertices must be discarded
+            // before host clipping to match HW behavior.
+            // NV2A draws nothing regardless of w sign, whereas host clippers
+            // sometimes fail to clip when coincident vertices carry opposite
+            // signed w's.
+            "bool is_degenerate_triangle(int i0, int i1, int i2) {\n"
+            "  vec2 p0 = v_vtxPos[i0].xy;\n"
+            "  vec2 p1 = v_vtxPos[i1].xy;\n"
+            "  vec2 p2 = v_vtxPos[i2].xy;\n"
+            "  return p0 == p1 || p1 == p2 || p2 == p0;\n"
+            "}\n"
+            "\n"
+            "void emit_triangle(int i0, int i1, int i2, mat4 pz) {\n"
+            "  if (is_degenerate_triangle(i0, i1, i2)) {\n"
+            "    return;\n"
+            "  }\n"
+            "  emit_vertex(i0, pz);\n"
+            "  emit_vertex(i1, pz);\n"
+            "  emit_vertex(i2, pz);\n"
+            "  EndPrimitive();\n"
+            "}\n");
     }
 
     if (need_linez) {
