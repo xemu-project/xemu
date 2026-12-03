@@ -436,6 +436,9 @@ MString *pgraph_glsl_gen_geom(const GeomState *state, GenGeomGlslOptions opts)
             // Calculate a third vertex by rotating 90 degrees so that triangle
             // interpolation in fragment shader can be used as is for lines.
             "void emit_line(int i0, int i1, float dz) {\n"
+            "  if (v_vtxPos[i0].xy == v_vtxPos[i1].xy) {\n"
+            "    return;\n"
+            "  }\n"
             "  vec2 delta = v_vtxPos[i1].xy - v_vtxPos[i0].xy;\n"
             "  vec2 v2 = vec2(-delta.y, delta.x) + v_vtxPos[i0].xy;\n"
             "  mat4 pz = mat4(v_vtxPos[i0], v_vtxPos[i1], v2, v_vtxPos[i0].zw, dz, vec3(0.0));\n"
