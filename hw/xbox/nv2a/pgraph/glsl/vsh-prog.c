@@ -695,6 +695,9 @@ static const char* vsh_header =
     "  return r;\n"
     "}\n"
     "\n"
+    // FIXME: RCP/RCC behavior on HW is not precisely round-towards-zero.
+    // See https://github.com/abaire/nxdk_low_level_nv2a_tests/blob/688dc6b24ba4cc53efc4f0ce4c1eca2735477aa0/src/vsh_tests/test_vsh_rounding_rcp.cpp
+    // for details.
     "#define RCP(dest, mask, src) dest.mask = _RCP(_in(src).x).mask\n"
     "vec4 _RCP(float src)\n"
     "{\n"
