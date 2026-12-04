@@ -1198,7 +1198,9 @@ static int peek_ahead_multipass_bin(MCPXAPUState *d, uint16_t v,
 {
     bool first = true;
 
-    while (v != 0xFFFF) {
+    /* The guest builds the voice list, so it may hold a cycle. Visit at most
+     * MCPX_HW_MAX_VOICES voices, as the list walk in mcpx_apu_vp_frame does. */
+    for (int i = 0; v != 0xFFFF && i < MCPX_HW_MAX_VOICES; i++) {
         bool multipass = voice_get_mask(d, v, NV_PAVS_VOICE_CFG_FMT,
                                         NV_PAVS_VOICE_CFG_FMT_MULTIPASS);
         if (multipass) {
