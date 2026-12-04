@@ -395,6 +395,7 @@ uint8_t *pgraph_convert_texture_data(const TextureShape s, const uint8_t *data,
                 pixel[1] = pair[offset_cb];
                 pixel[2] = pair[offset_cr];
                 pixel[3] = 255;
+                pixel += 4;
             }
         }
     } else if (s.color_format == NV097_SET_TEXTURE_FORMAT_COLOR_SZ_R6G5B5) {
