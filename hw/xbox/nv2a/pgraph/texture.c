@@ -359,23 +359,43 @@ uint8_t *pgraph_convert_texture_data(const TextureShape s, const uint8_t *data,
         // Generally the hardware asserts when attempting to use volumetric
         // textures in linear formats.
         assert(depth == 1); /* FIXME */
-        // FIXME: only valid if control0 register allows for colorspace
-        // conversion
         size = width * height * 4;
+
+        const uint8_t *row = data;
+        const size_t stride = (size_t)row_pitch * depth;
+
         converted_data = g_malloc(size);
         uint8_t *pixel = converted_data;
-        for (int y = 0; y < height; y++) {
-            const uint8_t *line = &data[y * row_pitch * depth];
-            for (int x = 0; x < width; x++, pixel += 4) {
-                if (s.color_format ==
-                    NV097_SET_TEXTURE_FORMAT_COLOR_LC_IMAGE_CR8YB8CB8YA8) {
-                    convert_yuy2_to_rgb(line, x, &pixel[0], &pixel[1],
-                                        &pixel[2]);
-                } else {
-                    convert_uyvy_to_rgb(line, x, &pixel[0], &pixel[1],
-                                        &pixel[2]);
-                }
+
+        const bool is_yuy2 =
+            s.color_format ==
+            NV097_SET_TEXTURE_FORMAT_COLOR_LC_IMAGE_CR8YB8CB8YA8;
+        const int offset_y0 = is_yuy2 ? 0 : 1;
+        const int offset_cb = is_yuy2 ? 1 : 0;
+        const int offset_y1 = is_yuy2 ? 2 : 3;
+        const int offset_cr = is_yuy2 ? 3 : 2;
+
+        for (unsigned int y = 0; y < height; ++y, row += stride) {
+            const uint8_t *pair = row;
+            unsigned int x = 0;
+            for (; x + 1 < width; x += 2, pair += 4, pixel += 8) {
+                uint8_t cb = pair[offset_cb];
+                uint8_t cr = pair[offset_cr];
+                pixel[0] = pair[offset_y0];
+                pixel[1] = cb;
+                pixel[2] = cr;
                 pixel[3] = 255;
+                pixel[4] = pair[offset_y1];
+                pixel[5] = cb;
+                pixel[6] = cr;
+                pixel[7] = 255;
+            }
+            if (x < width) {
+                pixel[0] = pair[offset_y0];
+                pixel[1] = pair[offset_cb];
+                pixel[2] = pair[offset_cr];
+                pixel[3] = 255;
+                pixel += 4;
             }
         }
     } else if (s.color_format == NV097_SET_TEXTURE_FORMAT_COLOR_SZ_R6G5B5) {
