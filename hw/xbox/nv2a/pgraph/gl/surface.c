@@ -256,6 +256,7 @@ static void render_surface_to(NV2AState *d, SurfaceBinding *surface,
     glDisable(GL_DITHER);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
+    glDisable(GL_COLOR_LOGIC_OP);
     glDisable(GL_STENCIL_TEST);
     glDisable(GL_CULL_FACE);
     glDisable(GL_DEPTH_TEST);

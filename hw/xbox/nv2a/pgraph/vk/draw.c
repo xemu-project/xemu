@@ -19,6 +19,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/fast-hash.h"
+#include "qemu/error-report.h"
 #include "renderer.h"
 #include <math.h>
 
@@ -911,10 +912,35 @@ static void create_pipeline(PGRAPHState *pg)
         pgraph_argb_pack32_to_rgba_float(blend_color, blend_constant);
     }
 
+    VkBool32 logic_op_enable = VK_FALSE;
+    VkLogicOp logic_op = VK_LOGIC_OP_COPY;
+    if (r->color_binding &&
+        (pgraph_reg_r(pg, NV_PGRAPH_BLEND) & NV_PGRAPH_BLEND_LOGICOP_ENABLE)) {
+        uint32_t nv_logic_op = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_BLEND),
+                                        NV_PGRAPH_BLEND_LOGICOP);
+        assert(nv_logic_op < ARRAY_SIZE(pgraph_blend_logicop_vk_map));
+        VkLogicOp requested_op = pgraph_blend_logicop_vk_map[nv_logic_op];
+
+        if (r->enabled_physical_device_features.logicOp == VK_TRUE) {
+            logic_op_enable = VK_TRUE;
+            logic_op = requested_op;
+        } else if (requested_op == VK_LOGIC_OP_COPY) {
+            // The logic op replaces blending, so COPY is an unblended write.
+            color_blend_attachment.blendEnable = VK_FALSE;
+        } else if (requested_op == VK_LOGIC_OP_NO_OP) {
+            // NOOP leaves color untouched but still updates depth/stencil.
+            color_blend_attachment.blendEnable = VK_FALSE;
+            color_blend_attachment.colorWriteMask = 0;
+        } else {
+            warn_report_once("Logic op is not supported by the Vulkan device;"
+                             " ignoring");
+        }
+    }
+
     VkPipelineColorBlendStateCreateInfo color_blending = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-        .logicOpEnable = VK_FALSE,
-        .logicOp = VK_LOGIC_OP_COPY,
+        .logicOpEnable = logic_op_enable,
+        .logicOp = logic_op,
         .attachmentCount = r->color_binding ? 1 : 0,
         .pAttachments = r->color_binding ? &color_blend_attachment : NULL,
         .blendConstants[0] = blend_constant[0],
