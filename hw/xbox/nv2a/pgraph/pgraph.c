@@ -136,6 +136,10 @@ void pgraph_write(void *opaque, hwaddr addr, uint64_t val, unsigned int size)
         hwaddr context_address =
             PG_GET_MASK(NV_PGRAPH_CHANNEL_CTX_POINTER,
                      NV_PGRAPH_CHANNEL_CTX_POINTER_INST) << 4;
+        // See https://github.com/XboxDev/nxdk/blob/fc80bac41477b51d0be72dfad02a82157e4cd98c/lib/pbkit/pbkit.c#L1281
+        const hwaddr vsh_const_offset = 0x231C;
+        const hwaddr vsh_const_size =
+            NV2A_VERTEXSHADER_CONSTANTS * 4 * sizeof(uint32_t);
 
         if (val & NV_PGRAPH_CHANNEL_CTX_TRIGGER_READ_IN) {
 #if DEBUG_NV2A
@@ -154,9 +158,41 @@ void pgraph_write(void *opaque, hwaddr addr, uint64_t val, unsigned int size)
 
             pgraph_reg_w(pg, NV_PGRAPH_CTX_USER, context_user);
             // pgraph_set_context_user(d, context_user);
+
+            if (context_user & NV_PGRAPH_CTX_USER_CHANNEL_3D) {
+                assert(context_address + vsh_const_offset + vsh_const_size <=
+                       memory_region_size(&d->ramin));
+                const uint32_t *vsh_const_ptr =
+                    (const uint32_t *)(context_ptr + vsh_const_offset);
+                for (unsigned int i = 0; i < NV2A_VERTEXSHADER_CONSTANTS; ++i) {
+                    for (int j = 3; j >= 0; --j) {
+                        uint32_t c = ldl_le_p(vsh_const_ptr++);
+                        if (pg->vsh_constants[i][j] != c) {
+                            pg->vsh_constants[i][j] = c;
+                            pg->vsh_constants_dirty[i] = true;
+                        }
+                    }
+                }
+            }
         }
         if (val & NV_PGRAPH_CHANNEL_CTX_TRIGGER_WRITE_OUT) {
-            /* do stuff ... */
+            assert(context_address < memory_region_size(&d->ramin));
+
+            uint8_t *context_ptr = d->ramin_ptr + context_address;
+            uint32_t context_user = pgraph_reg_r(pg, NV_PGRAPH_CTX_USER);
+            stl_le_p((uint32_t *)context_ptr, context_user);
+
+            if (context_user & NV_PGRAPH_CTX_USER_CHANNEL_3D) {
+                assert(context_address + vsh_const_offset + vsh_const_size <=
+                       memory_region_size(&d->ramin));
+                uint32_t *vsh_const_ptr =
+                    (uint32_t *)(context_ptr + vsh_const_offset);
+                for (unsigned int i = 0; i < NV2A_VERTEXSHADER_CONSTANTS; ++i) {
+                    for (int j = 3; j >= 0; --j) {
+                        stl_le_p(vsh_const_ptr++, pg->vsh_constants[i][j]);
+                    }
+                }
+            }
         }
 
         break;
