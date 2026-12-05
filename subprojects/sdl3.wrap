@@ -1,0 +1,11 @@
+[wrap-git]
+url = https://github.com/libsdl-org/SDL
+revision = f00dc919ca35b9756316e86c4777392de442f9b2
+depth = 1
+method = cmake
+
+[provide]
+dependency_names = sdl3
+
+[update]
+tag_regex = ^release-\d+\.\d+\.\d+$
