@@ -190,6 +190,16 @@ void pgraph_gl_draw_begin(NV2AState *d)
         glDisable(GL_BLEND);
     }
 
+    if (pgraph_reg_r(pg, NV_PGRAPH_BLEND) & NV_PGRAPH_BLEND_LOGICOP_ENABLE) {
+        uint32_t logic_op = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_BLEND),
+                                     NV_PGRAPH_BLEND_LOGICOP);
+        assert(logic_op < ARRAY_SIZE(pgraph_blend_logicop_gl_map));
+        glEnable(GL_COLOR_LOGIC_OP);
+        glLogicOp(pgraph_blend_logicop_gl_map[logic_op]);
+    } else {
+        glDisable(GL_COLOR_LOGIC_OP);
+    }
+
     /* Face culling */
     if (pgraph_reg_r(pg, NV_PGRAPH_SETUPRASTER)
             & NV_PGRAPH_SETUPRASTER_CULLENABLE) {
