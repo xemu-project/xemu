@@ -880,9 +880,9 @@ static void gl_render_frame(struct xemu_console *scon)
 
     if (release_surface_texture) {
         glDeleteTextures(1, &tex);
+    } else {
+        nv2a_release_framebuffer_surface();
     }
-
-    nv2a_release_framebuffer_surface();
 
 #ifdef _WIN32
     if (win32_dxgi_present_is_active()) {

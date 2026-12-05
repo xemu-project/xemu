@@ -318,6 +318,10 @@
 #       define NV_PGRAPH_CSV0_D_SKIN_4G                             5
 #       define NV_PGRAPH_CSV0_D_SKIN_4                              6
 #define NV_PGRAPH_CSV0_C                                 0x00000FB8
+#   define NV_PGRAPH_CSV0_C_BACK_SPECULAR                       (3 << 0)
+#   define NV_PGRAPH_CSV0_C_BACK_DIFFUSE                        (3 << 2)
+#   define NV_PGRAPH_CSV0_C_BACK_AMBIENT                        (3 << 4)
+#   define NV_PGRAPH_CSV0_C_BACK_EMISSION                       (3 << 6)
 #   define NV_PGRAPH_CSV0_C_CHEOPS_PROGRAM_START                0x0000FF00
 #   define NV_PGRAPH_CSV0_C_SPECULAR_ENABLE                     (1 << 16)
 #   define NV_PGRAPH_CSV0_C_ALPHA_FROM_MATERIAL_SPECULAR        (1 << 17)
@@ -327,6 +331,7 @@
 #   define NV_PGRAPH_CSV0_C_AMBIENT                             (3 << 23)
 #   define NV_PGRAPH_CSV0_C_EMISSION                            (3 << 25)
 #   define NV_PGRAPH_CSV0_C_NORMALIZATION_ENABLE                (1 << 27)
+#   define NV_PGRAPH_CSV0_C_LIGHT_TWO_SIDE_ENABLE               (1 << 29)
 #   define NV_PGRAPH_CSV0_C_LOCALEYE                            (1 << 30)
 #   define NV_PGRAPH_CSV0_C_LIGHTING                            (1 << 31)
 #define NV_PGRAPH_CSV1_B                                 0x00000FBC
@@ -516,6 +521,7 @@
 #       define NV_PGRAPH_SETUPRASTER_CULLCTRL_BACK                  2
 #       define NV_PGRAPH_SETUPRASTER_CULLCTRL_FRONT_AND_BACK        3
 #   define NV_PGRAPH_SETUPRASTER_FRONTFACE                      (1 << 23)
+#   define NV_PGRAPH_SETUPRASTER_LIGHT_TWO_SIDE_ENABLE          (1 << 24)
 #   define NV_PGRAPH_SETUPRASTER_CULLENABLE                     (1 << 28)
 #   define NV_PGRAPH_SETUPRASTER_Z_FORMAT                       (1 << 29)
 #   define NV_PGRAPH_SETUPRASTER_WINDOWCLIPTYPE                 (1 << 31)
@@ -1147,8 +1153,12 @@
 #           define NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_CMP        6
 #       define NV097_SET_VERTEX_DATA_ARRAY_FORMAT_SIZE            0x000000F0
 #       define NV097_SET_VERTEX_DATA_ARRAY_FORMAT_STRIDE          0xFFFFFF00
+#   define NV097_SET_BACK_SCENE_AMBIENT_COLOR                 0x000017A0
+#   define NV097_SET_BACK_MATERIAL_ALPHA                      0x000017AC
+#   define NV097_SET_BACK_MATERIAL_EMISSION                   0x000017B0
 #   define NV097_SET_LOGIC_OP_ENABLE                          0x000017BC
 #   define NV097_SET_LOGIC_OP                                 0x000017C0
+#   define NV097_SET_LIGHT_TWO_SIDE_ENABLE                    0x000017C4
 #   define NV097_CLEAR_REPORT_VALUE                           0x000017C8
 #       define NV097_CLEAR_REPORT_VALUE_TYPE                      0xFFFFFFFF
 #           define NV097_CLEAR_REPORT_VALUE_TYPE_ZPASS_PIXEL_CNT      1
