@@ -350,7 +350,6 @@ static const BasicSurfaceFormatInfo kelvin_surface_color_format_map[] = {
 static const SurfaceFormatInfo kelvin_surface_color_format_vk_map[] = {
     [NV097_SET_SURFACE_FORMAT_COLOR_LE_X1R5G5B5_Z1R5G5B5] =
     {
-        // FIXME: Force alpha to zero
         2,
         VK_FORMAT_A1R5G5B5_UNORM_PACK16,
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
@@ -373,7 +372,6 @@ static const SurfaceFormatInfo kelvin_surface_color_format_vk_map[] = {
     },
     [NV097_SET_SURFACE_FORMAT_COLOR_LE_X8R8G8B8_Z8R8G8B8] =
     {
-        // FIXME: Force alpha to zero
         4,
         VK_FORMAT_B8G8R8A8_UNORM,
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,

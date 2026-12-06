@@ -64,6 +64,7 @@ typedef struct RenderPass {
 typedef struct PipelineKey {
     bool clear;
     bool blend_dst_alpha_is_one;
+    bool store_alpha_zero;
     RenderPassState render_pass_state;
     ShaderState shader_state;
     uint32_t regs[9];

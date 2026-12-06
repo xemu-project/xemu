@@ -160,39 +160,72 @@ void pgraph_gl_draw_begin(NV2AState *d)
     pgraph_gl_bind_textures(d);
     pgraph_gl_bind_shaders(pg);
 
-    glColorMask(mask_red, mask_green, mask_blue, mask_alpha);
+    /* A Z surface gets its zero alpha written for every pixel, even when the
+     * guest has disabled alpha writes. With every channel disabled there is
+     * nothing to write, so leave the mask alone. */
+    bool store_alpha_zero =
+        r->color_binding &&
+        pgraph_surface_forces_alpha_zero(pg->surface_shape.color_format);
+    glColorMask(mask_red, mask_green, mask_blue,
+                mask_alpha || (store_alpha_zero &&
+                               (mask_red || mask_green || mask_blue)));
     glDepthMask(!!(control_0 & NV_PGRAPH_CONTROL_0_ZWRITEENABLE));
     glStencilMask(GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CONTROL_1),
                            NV_PGRAPH_CONTROL_1_STENCIL_MASK_WRITE));
 
-    if (pgraph_reg_r(pg, NV_PGRAPH_BLEND) & NV_PGRAPH_BLEND_EN) {
+    bool blend_enable = pgraph_reg_r(pg, NV_PGRAPH_BLEND) & NV_PGRAPH_BLEND_EN;
+
+    if (blend_enable || store_alpha_zero) {
         glEnable(GL_BLEND);
-        uint32_t sfactor = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_BLEND),
-                                    NV_PGRAPH_BLEND_SFACTOR);
-        uint32_t dfactor = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_BLEND),
-                                    NV_PGRAPH_BLEND_DFACTOR);
-        bool dst_alpha_is_one =
-            r->color_binding &&
-            pgraph_blend_dst_alpha_is_one(pg->surface_shape.color_format);
-        if (dst_alpha_is_one) {
-            sfactor = pgraph_blend_sfactor_with_dst_alpha_one(sfactor);
-            dfactor = pgraph_blend_dfactor_with_dst_alpha_one(dfactor);
+
+        GLenum gl_src_factor, gl_dst_factor, gl_color_equation;
+
+        if (blend_enable) {
+            uint32_t sfactor = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_BLEND),
+                                        NV_PGRAPH_BLEND_SFACTOR);
+            uint32_t dfactor = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_BLEND),
+                                        NV_PGRAPH_BLEND_DFACTOR);
+            bool dst_alpha_is_one =
+                r->color_binding &&
+                pgraph_blend_dst_alpha_is_one(pg->surface_shape.color_format);
+            if (dst_alpha_is_one) {
+                sfactor = pgraph_blend_sfactor_with_dst_alpha_one(sfactor);
+                dfactor = pgraph_blend_dfactor_with_dst_alpha_one(dfactor);
+            }
+            assert(sfactor < ARRAY_SIZE(pgraph_blend_factor_gl_map));
+            assert(dfactor < ARRAY_SIZE(pgraph_blend_factor_gl_map));
+            gl_src_factor = pgraph_blend_factor_gl_map[sfactor];
+            gl_dst_factor = pgraph_blend_factor_gl_map[dfactor];
+
+            uint32_t equation = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_BLEND),
+                                         NV_PGRAPH_BLEND_EQN);
+            assert(equation < ARRAY_SIZE(pgraph_blend_equation_gl_map));
+            gl_color_equation = pgraph_blend_equation_gl_map[equation];
+
+            uint32_t blend_color = pgraph_reg_r(pg, NV_PGRAPH_BLENDCOLOR);
+            float gl_blend_color[4];
+            pgraph_argb_pack32_to_rgba_float(blend_color, gl_blend_color);
+            glBlendColor(gl_blend_color[0], gl_blend_color[1],
+                         gl_blend_color[2], gl_blend_color[3]);
+        } else {
+            /* ONE/ZERO passes the shader color through, which is the same
+             * result the guest would get with blending off. */
+            gl_src_factor = GL_ONE;
+            gl_dst_factor = GL_ZERO;
+            gl_color_equation = GL_FUNC_ADD;
         }
-        assert(sfactor < ARRAY_SIZE(pgraph_blend_factor_gl_map));
-        assert(dfactor < ARRAY_SIZE(pgraph_blend_factor_gl_map));
-        glBlendFunc(pgraph_blend_factor_gl_map[sfactor],
-                    pgraph_blend_factor_gl_map[dfactor]);
 
-        uint32_t equation = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_BLEND),
-                                     NV_PGRAPH_BLEND_EQN);
-        assert(equation < ARRAY_SIZE(pgraph_blend_equation_gl_map));
-        glBlendEquation(pgraph_blend_equation_gl_map[equation]);
-
-        uint32_t blend_color = pgraph_reg_r(pg, NV_PGRAPH_BLENDCOLOR);
-        float gl_blend_color[4];
-        pgraph_argb_pack32_to_rgba_float(blend_color, gl_blend_color);
-        glBlendColor(gl_blend_color[0], gl_blend_color[1], gl_blend_color[2],
-                     gl_blend_color[3]);
+        if (store_alpha_zero) {
+            /* ZERO/ZERO with ADD is the only blend state that makes the
+             * written alpha exactly zero whatever the source and destination
+             * alpha are, so it overrides the guest's alpha factors. The alpha
+             * equation does not follow the guest's. */
+            glBlendFuncSeparate(gl_src_factor, gl_dst_factor, GL_ZERO, GL_ZERO);
+            glBlendEquationSeparate(gl_color_equation, GL_FUNC_ADD);
+        } else {
+            glBlendFunc(gl_src_factor, gl_dst_factor);
+            glBlendEquation(gl_color_equation);
+        }
     } else {
         glDisable(GL_BLEND);
     }

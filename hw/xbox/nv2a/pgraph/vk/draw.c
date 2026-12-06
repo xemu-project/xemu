@@ -268,6 +268,14 @@ static bool get_blend_dst_alpha_is_one(PGRAPHState *pg)
            pgraph_blend_dst_alpha_is_one(pg->surface_shape.color_format);
 }
 
+static bool get_store_alpha_zero(PGRAPHState *pg)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+
+    return r->color_binding &&
+           pgraph_surface_forces_alpha_zero(pg->surface_shape.color_format);
+}
+
 static VkRenderPass create_render_pass(PGRAPHVkState *r, RenderPassState *state)
 {
     NV2A_VK_DPRINTF("Creating render pass");
@@ -653,6 +661,10 @@ static bool check_pipeline_dirty(PGRAPHState *pg)
         return true;
     }
 
+    if (r->pipeline_binding->key.store_alpha_zero != get_store_alpha_zero(pg)) {
+        return true;
+    }
+
     const unsigned int regs[] = {
         NV_PGRAPH_BLEND,       NV_PGRAPH_BLENDCOLOR,  NV_PGRAPH_CONTROL_0,
         NV_PGRAPH_CONTROL_1,   NV_PGRAPH_CONTROL_2,   NV_PGRAPH_CONTROL_3,
@@ -688,6 +700,7 @@ static void init_pipeline_key(PGRAPHState *pg, PipelineKey *key)
 
     memset(key, 0, sizeof(*key));
     key->blend_dst_alpha_is_one = get_blend_dst_alpha_is_one(pg);
+    key->store_alpha_zero = get_store_alpha_zero(pg);
     init_render_pass_state(pg, &key->render_pass_state);
     memcpy(&key->shader_state, &r->shader_binding->state, sizeof(ShaderState));
     memcpy(key->binding_descriptions, r->vertex_binding_descriptions,
@@ -895,6 +908,15 @@ static void create_pipeline(PGRAPHState *pg)
     if (control_0 & NV_PGRAPH_CONTROL_0_ALPHA_WRITE_ENABLE)
         write_mask |= VK_COLOR_COMPONENT_A_BIT;
 
+    /* A Z surface gets its zero alpha written for every pixel, even when the
+     * guest has disabled alpha writes. With every channel disabled there is
+     * nothing to write, so leave the mask alone. */
+    if (snode->key.store_alpha_zero &&
+        (write_mask & (VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                       VK_COLOR_COMPONENT_B_BIT))) {
+        write_mask |= VK_COLOR_COMPONENT_A_BIT;
+    }
+
     VkPipelineColorBlendAttachmentState color_blend_attachment = {
         .colorWriteMask = write_mask,
     };
@@ -936,6 +958,29 @@ static void create_pipeline(PGRAPHState *pg)
         pgraph_argb_pack32_to_rgba_float(blend_color, blend_constant);
     }
 
+    if (snode->key.store_alpha_zero) {
+        /* ZERO/ZERO with ADD is the only blend state that makes the written
+         * alpha exactly zero whatever the source and destination alpha are, so
+         * it overrides the guest's alpha factors and equation. Blending has to
+         * stay on for it to apply at all; ONE/ZERO passes the shader color
+         * through, which is the same result the guest would get with blending
+         * off. This overrides the guest's blend state, so it has to come after
+         * it. */
+        if (!(pgraph_reg_r(pg, NV_PGRAPH_BLEND) & NV_PGRAPH_BLEND_EN)) {
+            color_blend_attachment.blendEnable = VK_TRUE;
+            color_blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            color_blend_attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+            color_blend_attachment.colorBlendOp = VK_BLEND_OP_ADD;
+        }
+
+        color_blend_attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        color_blend_attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        color_blend_attachment.alphaBlendOp = VK_BLEND_OP_ADD;
+    }
+
+    /* A logic op replaces blending, and the fallbacks below override the blend
+     * state built above, so this has to stay the last thing that changes the
+     * color blend attachment. */
     VkBool32 logic_op_enable = VK_FALSE;
     VkLogicOp logic_op = VK_LOGIC_OP_COPY;
     if (r->color_binding &&

@@ -358,6 +358,23 @@ static inline bool pgraph_is_texture_format_compressed(PGRAPHState *pg, int colo
 }
 
 /*
+ * Surface color formats whose X bits are written as zero. Every pixel the GPU
+ * produces in one of these ends up with an alpha of zero, whether or not the
+ * guest enabled alpha writes, and regardless of what the blend state asks for.
+ * Pixels the GPU never touches keep whatever they already held.
+ */
+static inline bool pgraph_surface_forces_alpha_zero(unsigned int color_format)
+{
+    switch (color_format) {
+    case NV097_SET_SURFACE_FORMAT_COLOR_LE_X1R5G5B5_Z1R5G5B5:
+    case NV097_SET_SURFACE_FORMAT_COLOR_LE_X8R8G8B8_Z8R8G8B8:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/*
  * Surface color formats without an alpha channel. When blending into one of
  * these, the hardware reads the destination alpha as 1.0 regardless of the
  * bits stored in the surface.
