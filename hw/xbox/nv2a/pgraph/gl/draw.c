@@ -131,6 +131,39 @@ void pgraph_gl_clear_surface(NV2AState *d, uint32_t parameter)
     pg->clearing = false;
 }
 
+static bool pgraph_gl_store_alpha_zero(PGRAPHState *pg)
+{
+    PGRAPHGLState *r = pg->gl_renderer_state;
+
+    return r->color_binding &&
+           pgraph_surface_forces_alpha_zero(pg->surface_shape.color_format);
+}
+
+static bool pgraph_gl_logic_op_enabled(PGRAPHState *pg)
+{
+    return pgraph_reg_r(pg, NV_PGRAPH_BLEND) & NV_PGRAPH_BLEND_LOGICOP_ENABLE;
+}
+
+static void pgraph_gl_begin_zpass_query(PGRAPHState *pg)
+{
+    PGRAPHGLState *r = pg->gl_renderer_state;
+
+    if (!pg->zpass_pixel_count_enable) {
+        return;
+    }
+
+    r->gl_zpass_pixel_count_query_count++;
+    r->gl_zpass_pixel_count_queries = (GLuint *)g_realloc(
+        r->gl_zpass_pixel_count_queries,
+        sizeof(GLuint) * r->gl_zpass_pixel_count_query_count);
+
+    GLuint gl_query;
+    glGenQueries(1, &gl_query);
+    r->gl_zpass_pixel_count_queries[r->gl_zpass_pixel_count_query_count - 1] =
+        gl_query;
+    glBeginQuery(GL_SAMPLES_PASSED, gl_query);
+}
+
 void pgraph_gl_draw_begin(NV2AState *d)
 {
     PGRAPHState *pg = &d->pgraph;
@@ -163,12 +196,19 @@ void pgraph_gl_draw_begin(NV2AState *d)
     /* A Z surface gets its zero alpha written for every pixel, even when the
      * guest has disabled alpha writes. With every channel disabled there is
      * nothing to write, so leave the mask alone. */
-    bool store_alpha_zero =
-        r->color_binding &&
-        pgraph_surface_forces_alpha_zero(pg->surface_shape.color_format);
-    glColorMask(mask_red, mask_green, mask_blue,
-                mask_alpha || (store_alpha_zero &&
-                               (mask_red || mask_green || mask_blue)));
+    bool store_alpha_zero = pgraph_gl_store_alpha_zero(pg);
+    bool write_alpha = mask_alpha || (store_alpha_zero &&
+                                      (mask_red || mask_green || mask_blue));
+    if (store_alpha_zero && pgraph_gl_logic_op_enabled(pg)) {
+        /* A logic op replaces blending, so the alpha factors below cannot run
+         * to force alpha to zero. Leaving the channel masked off keeps the
+         * value a previous draw or clear already stored, which is zero for
+         * every pixel the GPU has produced. An alpha-only pass that runs
+         * before the real draw clears the X bits of the pixels that pass the
+         * tests. */
+        write_alpha = false;
+    }
+    glColorMask(mask_red, mask_green, mask_blue, write_alpha);
     glDepthMask(!!(control_0 & NV_PGRAPH_CONTROL_0_ZWRITEENABLE));
     glStencilMask(GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CONTROL_1),
                            NV_PGRAPH_CONTROL_1_STENCIL_MASK_WRITE));
@@ -366,18 +406,7 @@ void pgraph_gl_draw_begin(NV2AState *d)
     glScissor(xmin, ymin, scissor_width, scissor_height);
 
     /* Visibility testing */
-    if (pg->zpass_pixel_count_enable) {
-        r->gl_zpass_pixel_count_query_count++;
-        r->gl_zpass_pixel_count_queries = (GLuint*)g_realloc(
-            r->gl_zpass_pixel_count_queries,
-            sizeof(GLuint) * r->gl_zpass_pixel_count_query_count);
-
-        GLuint gl_query;
-        glGenQueries(1, &gl_query);
-        r->gl_zpass_pixel_count_queries[
-            r->gl_zpass_pixel_count_query_count - 1] = gl_query;
-        glBeginQuery(GL_SAMPLES_PASSED, gl_query);
-    }
+    pgraph_gl_begin_zpass_query(pg);
 }
 
 void pgraph_gl_draw_end(NV2AState *d)
@@ -429,6 +458,98 @@ void pgraph_gl_draw_end(NV2AState *d)
     NV2A_GL_DGROUP_END();
 }
 
+typedef enum DrawCallKind {
+    DRAW_CALL_MULTI_ARRAYS,
+    DRAW_CALL_ELEMENTS,
+    DRAW_CALL_ARRAYS,
+} DrawCallKind;
+
+/* One geometry submission. The vertex data is bound by the caller; this only
+ * describes what to issue, so that it can be issued more than once. */
+typedef struct DrawCall {
+    DrawCallKind kind;
+    GLenum mode;
+    const GLint *first;
+    const GLsizei *count;
+    GLsizei primcount;
+    GLsizei vertex_count;
+} DrawCall;
+
+static void issue_draw(const DrawCall *call)
+{
+    switch (call->kind) {
+    case DRAW_CALL_MULTI_ARRAYS:
+        glMultiDrawArrays(call->mode, call->first, call->count,
+                          call->primcount);
+        break;
+    case DRAW_CALL_ELEMENTS:
+        glDrawElements(call->mode, call->vertex_count, GL_UNSIGNED_INT,
+                       (void *)0);
+        break;
+    case DRAW_CALL_ARRAYS:
+        glDrawArrays(call->mode, 0, call->vertex_count);
+        break;
+    }
+}
+
+/*
+ * Hardware clears the X bits of a Z surface even under a logic op, and a logic
+ * op replaces blending, so the alpha factors that force alpha to zero cannot
+ * run. Before the real draw, draw the geometry once writing nothing but alpha
+ * with GL_CLEAR, which produces the same zero. Depth and stencil writes are
+ * masked off, so both passes run the same tests against the same buffer
+ * contents and nothing changes between them. Within the real draw, a stencil
+ * fail or zfail operation can change the stencil value that later fragments are
+ * tested against; under a stencil test other than ALWAYS, such a fragment can
+ * pass in the alpha pass yet fail in the real draw, leaving its pixel's X bits
+ * cleared where hardware keeps them.
+ */
+static void pgraph_gl_draw(NV2AState *d, const DrawCall *call)
+{
+    PGRAPHState *pg = &d->pgraph;
+
+    uint32_t control_0 = pgraph_reg_r(pg, NV_PGRAPH_CONTROL_0);
+    bool mask_alpha = control_0 & NV_PGRAPH_CONTROL_0_ALPHA_WRITE_ENABLE;
+    bool mask_red = control_0 & NV_PGRAPH_CONTROL_0_RED_WRITE_ENABLE;
+    bool mask_green = control_0 & NV_PGRAPH_CONTROL_0_GREEN_WRITE_ENABLE;
+    bool mask_blue = control_0 & NV_PGRAPH_CONTROL_0_BLUE_WRITE_ENABLE;
+
+    bool clear_alpha_first =
+        pgraph_gl_store_alpha_zero(pg) && pgraph_gl_logic_op_enabled(pg) &&
+        (mask_red || mask_green || mask_blue || mask_alpha);
+
+    if (clear_alpha_first) {
+        /* The query draw begin opened must not see this pass, or a game
+         * reading the Z pass count through NV097_GET_REPORT would count every
+         * pixel twice. The query it leaves behind holds no draws and reports
+         * zero. */
+        if (pg->zpass_pixel_count_enable) {
+            glEndQuery(GL_SAMPLES_PASSED);
+        }
+
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+        glLogicOp(GL_CLEAR);
+        glDepthMask(GL_FALSE);
+        glStencilMask(0);
+        issue_draw(call);
+
+        uint32_t logic_op = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_BLEND),
+                                     NV_PGRAPH_BLEND_LOGICOP);
+        assert(logic_op < ARRAY_SIZE(pgraph_blend_logicop_gl_map));
+
+        /* Restore exactly what draw begin set. */
+        glColorMask(mask_red, mask_green, mask_blue, GL_FALSE);
+        glLogicOp(pgraph_blend_logicop_gl_map[logic_op]);
+        glDepthMask(!!(control_0 & NV_PGRAPH_CONTROL_0_ZWRITEENABLE));
+        glStencilMask(GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CONTROL_1),
+                               NV_PGRAPH_CONTROL_1_STENCIL_MASK_WRITE));
+
+        pgraph_gl_begin_zpass_query(pg);
+    }
+
+    issue_draw(call);
+}
+
 void pgraph_gl_flush_draw(NV2AState *d)
 {
     PGRAPHState *pg = &d->pgraph;
@@ -450,10 +571,14 @@ void pgraph_gl_flush_draw(NV2AState *d)
                                       pg->draw_arrays_max_count - 1,
                                       false, 0,
                                       pg->draw_arrays_max_count - 1);
-        glMultiDrawArrays(r->shader_binding->gl_primitive_mode,
-                          pg->draw_arrays_start,
-                          pg->draw_arrays_count,
-                          pg->draw_arrays_length);
+        DrawCall call = {
+            .kind = DRAW_CALL_MULTI_ARRAYS,
+            .mode = r->shader_binding->gl_primitive_mode,
+            .first = pg->draw_arrays_start,
+            .count = pg->draw_arrays_count,
+            .primcount = pg->draw_arrays_length,
+        };
+        pgraph_gl_draw(d, &call);
     } else if (pg->inline_elements_length) {
         NV2A_GL_DPRINTF(false, "Inline Elements");
         nv2a_profile_inc_counter(NV2A_PROF_INLINE_ELEMENTS);
@@ -492,9 +617,12 @@ void pgraph_gl_flush_draw(NV2AState *d)
         } else {
             nv2a_profile_inc_counter(NV2A_PROF_GEOM_BUFFER_UPDATE_4_NOTDIRTY);
         }
-        glDrawElements(r->shader_binding->gl_primitive_mode,
-                       pg->inline_elements_length, GL_UNSIGNED_INT,
-                       (void *)0);
+        DrawCall call = {
+            .kind = DRAW_CALL_ELEMENTS,
+            .mode = r->shader_binding->gl_primitive_mode,
+            .vertex_count = pg->inline_elements_length,
+        };
+        pgraph_gl_draw(d, &call);
     } else if (pg->inline_buffer_length) {
         NV2A_GL_DPRINTF(false, "Inline Buffer");
         nv2a_profile_inc_counter(NV2A_PROF_INLINE_BUFFERS);
@@ -525,15 +653,23 @@ void pgraph_gl_flush_draw(NV2AState *d)
             }
         }
 
-        glDrawArrays(r->shader_binding->gl_primitive_mode,
-                     0, pg->inline_buffer_length);
+        DrawCall call = {
+            .kind = DRAW_CALL_ARRAYS,
+            .mode = r->shader_binding->gl_primitive_mode,
+            .vertex_count = pg->inline_buffer_length,
+        };
+        pgraph_gl_draw(d, &call);
     } else if (pg->inline_array_length) {
         NV2A_GL_DPRINTF(false, "Inline Array");
         nv2a_profile_inc_counter(NV2A_PROF_INLINE_ARRAYS);
 
         unsigned int index_count = pgraph_gl_bind_inline_array(d);
-        glDrawArrays(r->shader_binding->gl_primitive_mode,
-                     0, index_count);
+        DrawCall call = {
+            .kind = DRAW_CALL_ARRAYS,
+            .mode = r->shader_binding->gl_primitive_mode,
+            .vertex_count = index_count,
+        };
+        pgraph_gl_draw(d, &call);
     } else {
         NV2A_GL_DPRINTF(true, "EMPTY NV097_SET_BEGIN_END");
     }

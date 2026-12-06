@@ -908,12 +908,23 @@ static void create_pipeline(PGRAPHState *pg)
     if (control_0 & NV_PGRAPH_CONTROL_0_ALPHA_WRITE_ENABLE)
         write_mask |= VK_COLOR_COMPONENT_A_BIT;
 
+    bool logic_op_native =
+        (pgraph_reg_r(pg, NV_PGRAPH_BLEND) & NV_PGRAPH_BLEND_LOGICOP_ENABLE) &&
+        r->enabled_physical_device_features.logicOp == VK_TRUE;
+
     /* A Z surface gets its zero alpha written for every pixel, even when the
      * guest has disabled alpha writes. With every channel disabled there is
      * nothing to write, so leave the mask alone. */
-    if (snode->key.store_alpha_zero &&
-        (write_mask & (VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-                       VK_COLOR_COMPONENT_B_BIT))) {
+    if (snode->key.store_alpha_zero && logic_op_native) {
+        /* A logic op replaces blending, so the alpha factors below cannot run
+         * to force alpha to zero. Leaving the channel masked off keeps the
+         * value a previous draw or clear already stored, which is zero for
+         * every pixel the GPU has produced. */
+        write_mask &= (VkColorComponentFlags)~VK_COLOR_COMPONENT_A_BIT;
+    } else if (snode->key.store_alpha_zero &&
+               (write_mask &
+                (VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                 VK_COLOR_COMPONENT_B_BIT))) {
         write_mask |= VK_COLOR_COMPONENT_A_BIT;
     }
 
@@ -980,7 +991,8 @@ static void create_pipeline(PGRAPHState *pg)
 
     /* A logic op replaces blending, and the fallbacks below override the blend
      * state built above, so this has to stay the last thing that changes the
-     * color blend attachment. */
+     * color blend attachment. The NOOP fallback also relies on the alpha
+     * factors that force a Z surface's alpha to zero. */
     VkBool32 logic_op_enable = VK_FALSE;
     VkLogicOp logic_op = VK_LOGIC_OP_COPY;
     if (r->color_binding &&
@@ -994,12 +1006,31 @@ static void create_pipeline(PGRAPHState *pg)
             logic_op_enable = VK_TRUE;
             logic_op = requested_op;
         } else if (requested_op == VK_LOGIC_OP_COPY) {
-            // The logic op replaces blending, so COPY is an unblended write.
-            color_blend_attachment.blendEnable = VK_FALSE;
+            if (snode->key.store_alpha_zero) {
+                /* COPY is an unblended write. Blending reproduces it exactly,
+                 * and keeps the zero alpha the block above set up. */
+                color_blend_attachment.blendEnable = VK_TRUE;
+                color_blend_attachment.srcColorBlendFactor =
+                    VK_BLEND_FACTOR_ONE;
+                color_blend_attachment.dstColorBlendFactor =
+                    VK_BLEND_FACTOR_ZERO;
+                color_blend_attachment.colorBlendOp = VK_BLEND_OP_ADD;
+            } else {
+                color_blend_attachment.blendEnable = VK_FALSE;
+            }
         } else if (requested_op == VK_LOGIC_OP_NO_OP) {
-            // NOOP leaves color untouched but still updates depth/stencil.
-            color_blend_attachment.blendEnable = VK_FALSE;
-            color_blend_attachment.colorWriteMask = 0;
+            if (snode->key.store_alpha_zero &&
+                color_blend_attachment.colorWriteMask != 0) {
+                /* NOOP leaves color untouched but hardware still clears the X
+                 * bits. Writing nothing but alpha with the factors above clears
+                 * them without disturbing color, and depth/stencil still run.
+                 */
+                color_blend_attachment.colorWriteMask =
+                    VK_COLOR_COMPONENT_A_BIT;
+            } else {
+                color_blend_attachment.blendEnable = VK_FALSE;
+                color_blend_attachment.colorWriteMask = 0;
+            }
         } else {
             warn_report_once("Logic op is not supported by the Vulkan device;"
                              " ignoring");
