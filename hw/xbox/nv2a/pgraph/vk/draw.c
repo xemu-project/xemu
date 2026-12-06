@@ -254,6 +254,20 @@ static void init_render_pass_state(PGRAPHState *pg, RenderPassState *state)
                                            VK_FORMAT_UNDEFINED;
 }
 
+/*
+ * The color binding caches the surface shape it was created with, which is not
+ * refreshed when the guest only changes the surface format. Read the live
+ * surface shape instead, and use the binding only to tell whether a color
+ * attachment exists at all.
+ */
+static bool get_blend_dst_alpha_is_one(PGRAPHState *pg)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+
+    return r->color_binding &&
+           pgraph_blend_dst_alpha_is_one(pg->surface_shape.color_format);
+}
+
 static VkRenderPass create_render_pass(PGRAPHVkState *r, RenderPassState *state)
 {
     NV2A_VK_DPRINTF("Creating render pass");
@@ -634,6 +648,11 @@ static bool check_pipeline_dirty(PGRAPHState *pg)
         return true;
     }
 
+    if (r->pipeline_binding->key.blend_dst_alpha_is_one !=
+        get_blend_dst_alpha_is_one(pg)) {
+        return true;
+    }
+
     const unsigned int regs[] = {
         NV_PGRAPH_BLEND,       NV_PGRAPH_BLENDCOLOR,  NV_PGRAPH_CONTROL_0,
         NV_PGRAPH_CONTROL_1,   NV_PGRAPH_CONTROL_2,   NV_PGRAPH_CONTROL_3,
@@ -668,6 +687,7 @@ static void init_pipeline_key(PGRAPHState *pg, PipelineKey *key)
     PGRAPHVkState *r = pg->vk_renderer_state;
 
     memset(key, 0, sizeof(*key));
+    key->blend_dst_alpha_is_one = get_blend_dst_alpha_is_one(pg);
     init_render_pass_state(pg, &key->render_pass_state);
     memcpy(&key->shader_state, &r->shader_binding->state, sizeof(ShaderState));
     memcpy(key->binding_descriptions, r->vertex_binding_descriptions,
@@ -888,6 +908,10 @@ static void create_pipeline(PGRAPHState *pg)
             GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_BLEND), NV_PGRAPH_BLEND_SFACTOR);
         uint32_t dfactor =
             GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_BLEND), NV_PGRAPH_BLEND_DFACTOR);
+        if (snode->key.blend_dst_alpha_is_one) {
+            sfactor = pgraph_blend_sfactor_with_dst_alpha_one(sfactor);
+            dfactor = pgraph_blend_dfactor_with_dst_alpha_one(dfactor);
+        }
         assert(sfactor < ARRAY_SIZE(pgraph_blend_factor_vk_map));
         assert(dfactor < ARRAY_SIZE(pgraph_blend_factor_vk_map));
         color_blend_attachment.srcColorBlendFactor =

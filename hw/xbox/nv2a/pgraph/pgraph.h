@@ -357,6 +357,51 @@ static inline bool pgraph_is_texture_format_compressed(PGRAPHState *pg, int colo
            color_format == NV097_SET_TEXTURE_FORMAT_COLOR_L_DXT45_A8R8G8B8;
 }
 
+/*
+ * Surface color formats without an alpha channel. When blending into one of
+ * these, the hardware reads the destination alpha as 1.0 regardless of the
+ * bits stored in the surface.
+ */
+static inline bool pgraph_blend_dst_alpha_is_one(unsigned int color_format)
+{
+    switch (color_format) {
+    case NV097_SET_SURFACE_FORMAT_COLOR_LE_X1R5G5B5_Z1R5G5B5:
+    case NV097_SET_SURFACE_FORMAT_COLOR_LE_X1R5G5B5_O1R5G5B5:
+    case NV097_SET_SURFACE_FORMAT_COLOR_LE_R5G6B5:
+    case NV097_SET_SURFACE_FORMAT_COLOR_LE_X8R8G8B8_Z8R8G8B8:
+    case NV097_SET_SURFACE_FORMAT_COLOR_LE_X8R8G8B8_O8R8G8B8:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static inline uint32_t pgraph_blend_sfactor_with_dst_alpha_one(uint32_t sfactor)
+{
+    switch (sfactor) {
+    case NV_PGRAPH_BLEND_SFACTOR_DST_ALPHA:
+        return NV_PGRAPH_BLEND_SFACTOR_ONE;
+    case NV_PGRAPH_BLEND_SFACTOR_ONE_MINUS_DST_ALPHA:
+    case NV_PGRAPH_BLEND_SFACTOR_SRC_ALPHA_SATURATE:
+        return NV_PGRAPH_BLEND_SFACTOR_ZERO;
+    default:
+        return sfactor;
+    }
+}
+
+static inline uint32_t pgraph_blend_dfactor_with_dst_alpha_one(uint32_t dfactor)
+{
+    switch (dfactor) {
+    case NV_PGRAPH_BLEND_DFACTOR_DST_ALPHA:
+        return NV_PGRAPH_BLEND_DFACTOR_ONE;
+    case NV_PGRAPH_BLEND_DFACTOR_ONE_MINUS_DST_ALPHA:
+    case NV_PGRAPH_BLEND_DFACTOR_SRC_ALPHA_SATURATE:
+        return NV_PGRAPH_BLEND_DFACTOR_ZERO;
+    default:
+        return dfactor;
+    }
+}
+
 static inline bool pgraph_color_write_enabled(PGRAPHState *pg)
 {
     return pgraph_reg_r(pg, NV_PGRAPH_CONTROL_0) & (

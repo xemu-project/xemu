@@ -171,6 +171,13 @@ void pgraph_gl_draw_begin(NV2AState *d)
                                     NV_PGRAPH_BLEND_SFACTOR);
         uint32_t dfactor = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_BLEND),
                                     NV_PGRAPH_BLEND_DFACTOR);
+        bool dst_alpha_is_one =
+            r->color_binding &&
+            pgraph_blend_dst_alpha_is_one(pg->surface_shape.color_format);
+        if (dst_alpha_is_one) {
+            sfactor = pgraph_blend_sfactor_with_dst_alpha_one(sfactor);
+            dfactor = pgraph_blend_dfactor_with_dst_alpha_one(dfactor);
+        }
         assert(sfactor < ARRAY_SIZE(pgraph_blend_factor_gl_map));
         assert(dfactor < ARRAY_SIZE(pgraph_blend_factor_gl_map));
         glBlendFunc(pgraph_blend_factor_gl_map[sfactor],
