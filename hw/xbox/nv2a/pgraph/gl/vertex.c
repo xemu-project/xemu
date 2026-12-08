@@ -349,6 +349,16 @@ void pgraph_gl_draw_prims(PGRAPHState *pg, PrimRewrite prims)
     glUniform1uiv(r->shader_binding->draw_params_loc, num_params, params);
     glDrawElements(r->shader_binding->gl_primitive_mode, prims.num_indices,
                    GL_UNSIGNED_INT, (void *)index_offset);
+
+    /*
+     * Mesa's iris driver can hang Intel GPUs on a long run of small draws
+     * (https://gitlab.freedesktop.org/mesa/mesa/-/issues/11429). Drain the
+     * pipeline periodically to avoid it.
+     */
+    if (r->draw_barrier_needed && ++r->draws_since_barrier >= 16) {
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+        r->draws_since_barrier = 0;
+    }
 }
 
 static GLuint create_buffer_texture(GLuint buffer)
