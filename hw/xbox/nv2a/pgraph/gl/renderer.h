@@ -237,6 +237,9 @@ typedef struct PGRAPHGLState {
         GLboolean shader_storage_buffer_object;
         GLboolean texture_filter_anisotropic;
     } supported_extensions;
+
+    bool draw_barrier_needed;
+    unsigned int draws_since_barrier;
 } PGRAPHGLState;
 
 extern GloContext *g_nv2a_context_render;

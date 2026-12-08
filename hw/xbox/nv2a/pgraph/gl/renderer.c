@@ -64,6 +64,12 @@ static void pgraph_gl_init(NV2AState *d, Error **errp)
     r->supported_extensions.texture_filter_anisotropic =
         glo_check_extension("GL_EXT_texture_filter_anisotropic");
 
+    const char *gl_vendor = (const char *)glGetString(GL_VENDOR);
+    const char *gl_version = (const char *)glGetString(GL_VERSION);
+    r->draw_barrier_needed =
+        r->supported_extensions.shader_storage_buffer_object &&
+        strstr(gl_vendor, "Intel") && strstr(gl_version, "Mesa");
+
     pgraph_gl_init_surfaces(pg);
     pgraph_gl_init_reports(d);
     pgraph_gl_init_textures(d);
