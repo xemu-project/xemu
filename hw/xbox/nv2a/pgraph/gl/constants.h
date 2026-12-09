@@ -83,8 +83,7 @@ static const GLenum pgraph_blend_equation_gl_map[] = {
     GL_FUNC_ADD,
 };
 
-/* FIXME
-static const GLenum pgraph_blend_logicop_map[] = {
+static const GLenum pgraph_blend_logicop_gl_map[] = {
     GL_CLEAR,
     GL_AND,
     GL_AND_REVERSE,
@@ -102,7 +101,6 @@ static const GLenum pgraph_blend_logicop_map[] = {
     GL_NAND,
     GL_SET,
 };
-*/
 
 static const GLenum pgraph_cull_face_gl_map[] = {
     0,
