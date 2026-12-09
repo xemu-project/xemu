@@ -101,7 +101,7 @@ void pgraph_vk_init_buffers(NV2AState *d)
         .alloc_info = device_alloc_create_info,
         .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                  VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-        .buffer_size = sizeof(pg->inline_elements) * 100,
+        .buffer_size = sizeof(pg->inline_elements) * 32,
     };
 
     r->storage_buffers[BUFFER_INDEX_STAGING] = (StorageBuffer){
@@ -115,7 +115,7 @@ void pgraph_vk_init_buffers(NV2AState *d)
         .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
         .buffer_size =
-            MIN(sizeof(pg->inline_elements) * 100, max_storage_buffer_range),
+            MIN(sizeof(pg->inline_elements) * 32, max_storage_buffer_range),
     };
 
     r->storage_buffers[BUFFER_PRIM_STAGING] = (StorageBuffer){
@@ -139,7 +139,7 @@ void pgraph_vk_init_buffers(NV2AState *d)
         .alloc_info = device_alloc_create_info,
         .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-        .buffer_size = MIN(MAX_INLINE_DRAW_SIZE * 10, max_storage_buffer_range),
+        .buffer_size = MIN(MAX_INLINE_DRAW_SIZE * 2, max_storage_buffer_range),
     };
 
     r->storage_buffers[BUFFER_VERTEX_INLINE_STAGING] = (StorageBuffer){
