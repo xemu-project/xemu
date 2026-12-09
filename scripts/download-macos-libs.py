@@ -194,7 +194,8 @@ def main():
 		'libepoxy',
 		'libpcap',
 		'libslirp',
-		'libusb'])
+		'libusb',
+		'vulkan-headers'])
 
 if __name__ == '__main__':
 	main()
