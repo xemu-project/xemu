@@ -38,6 +38,12 @@ package_macos() {
         -p "@executable_path/${lib_rpath}/" \
         -s ${PWD}/macos-libs/${target_arch}/opt/local/lib/
 
+    # dylibbundler maps every build rpath to the same path, and dyld refuses to
+    # load an executable with duplicate rpaths
+    while [[ "$(otool -l "${exe_path}" | grep -c "path @executable_path/${lib_rpath}/ ")" -gt 1 ]]; do
+        install_name_tool -delete_rpath "@executable_path/${lib_rpath}/" "${exe_path}"
+    done
+
     # Fixup some paths dylibbundler missed
     for dep in $(otool -L "$exe_path" | grep -e '/opt/local/' | cut -d' ' -f1); do
       dep_basename="$(basename $dep)"
