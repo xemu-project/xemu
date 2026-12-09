@@ -409,7 +409,7 @@ void pgraph_gl_flush_draw(NV2AState *d)
         pgraph_gl_bind_vertex_attributes(d, pg->draw_arrays_min_start,
                                       pg->draw_arrays_max_count - 1,
                                       false, 0,
-                                      pg->draw_arrays_max_count - 1);
+                                      pgraph_get_draw_arrays_last_element(pg));
         glMultiDrawArrays(r->shader_binding->gl_primitive_mode,
                           pg->draw_arrays_start,
                           pg->draw_arrays_count,

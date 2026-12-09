@@ -152,6 +152,13 @@ void pgraph_reset_draw_arrays(PGRAPHState *pg)
     pg->draw_arrays_prevent_connect = false;
 }
 
+unsigned int pgraph_get_draw_arrays_last_element(PGRAPHState *pg)
+{
+    assert(pg->draw_arrays_length > 0);
+    unsigned int i = pg->draw_arrays_length - 1;
+    return pg->draw_arrays_start[i] + pg->draw_arrays_count[i] - 1;
+}
+
 void pgraph_vsh_carryover_invalidate_cache(PGRAPHState *pg)
 {
     for (int i = 0; i < ARRAY_SIZE(pg->vsh_carry_cached_programs); ++i) {
