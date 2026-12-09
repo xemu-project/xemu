@@ -56,9 +56,13 @@ typedef struct ProgrammableVshState {
 typedef struct {
     unsigned int surface_scale_factor;  // FIXME: Remove
 
-    uint16_t compressed_attrs;
+    /* PRIM_TYPE_POINTS, PRIM_TYPE_LINES or PRIM_TYPE_TRIANGLES */
+    enum ShaderPrimitiveMode primitive_mode;
+
     uint16_t uniform_attrs;
-    uint16_t swizzle_attrs;
+    uint8_t attr_format[NV2A_VERTEXSHADER_ATTRIBUTES];
+    uint8_t attr_count[NV2A_VERTEXSHADER_ATTRIBUTES];
+    uint16_t attr_stride[NV2A_VERTEXSHADER_ATTRIBUTES];
 
     bool fog_enable;
     enum VshFogMode fog_mode;
@@ -101,15 +105,37 @@ void pgraph_glsl_set_vsh_state(PGRAPHState *pg, VshState *state);
 
 DECL_UNIFORM_TYPES(VshUniform, VSH_UNIFORM_DECL_X)
 
+/*
+ * The `drawParams` uniform: the byte offset of each attribute read from the
+ * vertex data buffer, in order, then the first lead index and its record.
+ */
+typedef uint32_t VshDrawParams[NV2A_VERTEXSHADER_ATTRIBUTES + 2];
+
 typedef struct GenVshGlslOptions {
     bool vulkan;
-    bool prefix_outputs;
-    bool use_push_constants_for_uniform_attrs;
+    /*
+     * Read vertex and primitive data from storage buffers at the bindings
+     * below, instead of from buffer textures
+     */
+    bool storage_buffers;
+    /* Inline values are passed as push constants if they fit, 0 for never */
+    int max_push_constants_size;
     int ubo_binding;
+    int vertex_data_binding;
+    int prim_data_binding;
 } GenVshGlslOptions;
 
 MString *pgraph_glsl_gen_vsh(const VshState *state,
                              GenVshGlslOptions glsl_opts);
+
+/* Returns the number of words of `params` that are in use */
+int pgraph_glsl_get_vsh_draw_params(PGRAPHState *pg, const VshState *state,
+                                    uint32_t vertex_data_offset,
+                                    uint32_t lead_index, uint32_t record_index,
+                                    VshDrawParams params);
+
+bool pgraph_glsl_vsh_pushes_inline_values(const VshState *state,
+                                          GenVshGlslOptions glsl_opts);
 
 void pgraph_glsl_set_vsh_uniform_values(PGRAPHState *pg, const VshState *state,
                                         const VshUniformLocs locs,

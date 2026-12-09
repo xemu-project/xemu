@@ -51,38 +51,13 @@ static VkPrimitiveTopology get_primitive_topology(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
 
-    int polygon_mode = r->shader_binding->state.geom.polygon_front_mode;
-    int primitive_mode = r->shader_binding->state.geom.primitive_mode;
-
-    // FIXME: Replace with LUT
-    switch (primitive_mode) {
+    switch (r->shader_binding->state.vsh.primitive_mode) {
     case PRIM_TYPE_POINTS:
         return VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
     case PRIM_TYPE_LINES:
         return VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
-    case PRIM_TYPE_LINE_LOOP:
-        // FIXME: line strips, except that the first and last vertices are also used as a line
-        return VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
-    case PRIM_TYPE_LINE_STRIP:
-        return VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
     case PRIM_TYPE_TRIANGLES:
         return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    case PRIM_TYPE_TRIANGLE_STRIP:
-        return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
-    case PRIM_TYPE_TRIANGLE_FAN:
-        return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN;
-    case PRIM_TYPE_QUADS:
-        return VK_PRIMITIVE_TOPOLOGY_LINE_LIST_WITH_ADJACENCY;
-    case PRIM_TYPE_QUAD_STRIP:
-        return VK_PRIMITIVE_TOPOLOGY_LINE_STRIP_WITH_ADJACENCY;
-    case PRIM_TYPE_POLYGON:
-        if (polygon_mode == POLY_MODE_LINE) {
-            return VK_PRIMITIVE_TOPOLOGY_LINE_STRIP; // FIXME
-        } else if (polygon_mode == POLY_MODE_FILL) {
-            return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN;
-        }
-        assert(!"PRIM_TYPE_POLYGON with invalid polygon_mode");
-        return 0;
     default:
         assert(!"Invalid primitive_mode");
         return 0;
@@ -645,18 +620,6 @@ static bool check_pipeline_dirty(PGRAPHState *pg)
         }
     }
 
-    // FIXME: Use dirty bits instead
-    if (memcmp(r->vertex_attribute_descriptions,
-               r->pipeline_binding->key.attribute_descriptions,
-               r->num_active_vertex_attribute_descriptions *
-                   sizeof(r->vertex_attribute_descriptions[0])) ||
-        memcmp(r->vertex_binding_descriptions,
-               r->pipeline_binding->key.binding_descriptions,
-               r->num_active_vertex_binding_descriptions *
-                   sizeof(r->vertex_binding_descriptions[0]))) {
-        return true;
-    }
-
     nv2a_profile_inc_counter(NV2A_PROF_PIPELINE_NOTDIRTY);
 
     return false;
@@ -669,12 +632,6 @@ static void init_pipeline_key(PGRAPHState *pg, PipelineKey *key)
     memset(key, 0, sizeof(*key));
     init_render_pass_state(pg, &key->render_pass_state);
     memcpy(&key->shader_state, &r->shader_binding->state, sizeof(ShaderState));
-    memcpy(key->binding_descriptions, r->vertex_binding_descriptions,
-           sizeof(key->binding_descriptions[0]) *
-               r->num_active_vertex_binding_descriptions);
-    memcpy(key->attribute_descriptions, r->vertex_attribute_descriptions,
-           sizeof(key->attribute_descriptions[0]) *
-               r->num_active_vertex_attribute_descriptions);
 
     // FIXME: Register masking
     // FIXME: Use more dynamic state updates
@@ -738,7 +695,7 @@ static void create_pipeline(PGRAPHState *pg)
         pgraph_reg_r(pg, NV_PGRAPH_CONTROL_1) & NV_PGRAPH_CONTROL_1_STENCIL_TEST_ENABLE;
 
     int num_active_shader_stages = 0;
-    VkPipelineShaderStageCreateInfo shader_stages[3];
+    VkPipelineShaderStageCreateInfo shader_stages[2];
 
     shader_stages[num_active_shader_stages++] =
         (VkPipelineShaderStageCreateInfo){
@@ -747,15 +704,6 @@ static void create_pipeline(PGRAPHState *pg)
             .module = r->shader_binding->vsh.module_info->module,
             .pName = "main",
         };
-    if (r->shader_binding->geom.module_info) {
-        shader_stages[num_active_shader_stages++] =
-            (VkPipelineShaderStageCreateInfo){
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                .stage = VK_SHADER_STAGE_GEOMETRY_BIT,
-                .module = r->shader_binding->geom.module_info->module,
-                .pName = "main",
-            };
-    }
     shader_stages[num_active_shader_stages++] =
         (VkPipelineShaderStageCreateInfo){
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -766,12 +714,6 @@ static void create_pipeline(PGRAPHState *pg)
 
     VkPipelineVertexInputStateCreateInfo vertex_input = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-        .vertexBindingDescriptionCount =
-            r->num_active_vertex_binding_descriptions,
-        .pVertexBindingDescriptions = r->vertex_binding_descriptions,
-        .vertexAttributeDescriptionCount =
-            r->num_active_vertex_attribute_descriptions,
-        .pVertexAttributeDescriptions = r->vertex_attribute_descriptions,
     };
 
     VkPipelineInputAssemblyStateCreateInfo input_assembly = {
@@ -792,8 +734,7 @@ static void create_pipeline(PGRAPHState *pg)
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
         .depthClampEnable = VK_TRUE,
         .rasterizerDiscardEnable = VK_FALSE,
-        .polygonMode = pgraph_polygon_mode_vk_map[r->shader_binding->state
-                                                      .geom.polygon_front_mode],
+        .polygonMode = VK_POLYGON_MODE_FILL,
         .lineWidth = 1.0f,
         .frontFace = (pgraph_reg_r(pg, NV_PGRAPH_SETUPRASTER) &
                       NV_PGRAPH_SETUPRASTER_FRONTFACE) ?
@@ -940,10 +881,7 @@ static void create_pipeline(PGRAPHState *pg)
 
     snode->has_dynamic_line_width =
         (r->enabled_physical_device_features.wideLines == VK_TRUE) &&
-        (r->shader_binding->state.geom.polygon_front_mode == POLY_MODE_LINE ||
-         r->shader_binding->state.geom.primitive_mode == PRIM_TYPE_LINES ||
-         r->shader_binding->state.geom.primitive_mode == PRIM_TYPE_LINE_LOOP ||
-         r->shader_binding->state.geom.primitive_mode == PRIM_TYPE_LINE_STRIP);
+        r->shader_binding->state.vsh.primitive_mode == PRIM_TYPE_LINES;
     if (snode->has_dynamic_line_width) {
         dynamic_states[num_dynamic_states++] = VK_DYNAMIC_STATE_LINE_WIDTH;
     }
@@ -978,21 +916,13 @@ static void create_pipeline(PGRAPHState *pg)
         .pSetLayouts = &r->descriptor_set_layout,
     };
 
-    VkPushConstantRange push_constant_range;
-    if (r->use_push_constants_for_uniform_attrs) {
-        int num_uniform_attributes =
-            __builtin_popcount(r->shader_binding->state.vsh.uniform_attrs);
-        if (num_uniform_attributes) {
-            push_constant_range = (VkPushConstantRange){
-                .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
-                .offset = 0,
-                // FIXME: Minimize push constants
-                .size = num_uniform_attributes * 4 * sizeof(float),
-            };
-            pipeline_layout_info.pushConstantRangeCount = 1;
-            pipeline_layout_info.pPushConstantRanges = &push_constant_range;
-        }
-    }
+    VkPushConstantRange push_constant_range = {
+        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+        .offset = 0,
+        .size = r->shader_binding->vsh.module_info->push_constants.total_size,
+    };
+    pipeline_layout_info.pushConstantRangeCount = 1;
+    pipeline_layout_info.pPushConstantRanges = &push_constant_range;
 
     VkPipelineLayout layout;
     VK_CHECK(vkCreatePipelineLayout(r->device, &pipeline_layout_info, NULL,
@@ -1033,8 +963,11 @@ static void create_pipeline(PGRAPHState *pg)
 static void push_vertex_attr_values(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
+    ShaderUniformLayout *layout =
+        &r->shader_binding->vsh.module_info->push_constants;
 
-    if (!r->use_push_constants_for_uniform_attrs) {
+    int index = uniform_index(layout, "inlineValue");
+    if (index < 0) {
         return;
     }
 
@@ -1046,12 +979,10 @@ static void push_vertex_attr_values(PGRAPHState *pg)
     pgraph_get_inline_values(pg, r->shader_binding->state.vsh.uniform_attrs,
                              values, &num_uniform_attrs);
 
-    if (num_uniform_attrs > 0) {
-        vkCmdPushConstants(r->command_buffer, r->pipeline_binding->layout,
-                           VK_SHADER_STAGE_VERTEX_BIT, 0,
-                           num_uniform_attrs * 4 * sizeof(float),
-                           &values);
-    }
+    vkCmdPushConstants(r->command_buffer, r->pipeline_binding->layout,
+                       VK_SHADER_STAGE_VERTEX_BIT,
+                       layout->uniforms[index - 1].offset,
+                       num_uniform_attrs * 4 * sizeof(float), &values);
 }
 
 static void bind_descriptor_sets(PGRAPHState *pg)
@@ -1119,9 +1050,10 @@ static void sync_staging_buffer(PGRAPHState *pg, VkCommandBuffer cmd,
         dst_access_mask = VK_ACCESS_INDEX_READ_BIT;
         dst_stage_mask = VK_PIPELINE_STAGE_VERTEX_INPUT_BIT;
         break;
+    case BUFFER_PRIM:
     case BUFFER_VERTEX_INLINE:
-        dst_access_mask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
-        dst_stage_mask = VK_PIPELINE_STAGE_VERTEX_INPUT_BIT;
+        dst_access_mask = VK_ACCESS_SHADER_READ_BIT;
+        dst_stage_mask = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT;
         break;
     case BUFFER_UNIFORM:
         dst_access_mask = VK_ACCESS_UNIFORM_READ_BIT;
@@ -1158,7 +1090,7 @@ static void flush_memory_buffer(PGRAPHState *pg, VkCommandBuffer cmd)
     VkBufferMemoryBarrier barrier = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
         .srcAccessMask = VK_ACCESS_HOST_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT,
+        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .buffer = r->storage_buffers[BUFFER_VERTEX_RAM].buffer,
@@ -1167,7 +1099,7 @@ static void flush_memory_buffer(PGRAPHState *pg, VkCommandBuffer cmd)
     };
 
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_HOST_BIT,
-                         VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 0, NULL, 1,
+                         VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, 0, 0, NULL, 1,
                          &barrier, 0, NULL);
 }
 
@@ -1241,6 +1173,7 @@ void pgraph_vk_finish(PGRAPHState *pg, FinishReason finish_reason)
 
         VkCommandBuffer cmd = pgraph_vk_begin_single_time_commands(pg); // FIXME: Cleanup
         sync_staging_buffer(pg, cmd, BUFFER_INDEX_STAGING, BUFFER_INDEX);
+        sync_staging_buffer(pg, cmd, BUFFER_PRIM_STAGING, BUFFER_PRIM);
         sync_staging_buffer(pg, cmd, BUFFER_VERTEX_INLINE_STAGING,
                                 BUFFER_VERTEX_INLINE);
         sync_staging_buffer(pg, cmd, BUFFER_UNIFORM_STAGING, BUFFER_UNIFORM);
@@ -1810,36 +1743,6 @@ static void pgraph_vk_debug_attrs(NV2AState *d)
 }
 #endif
 
-static void bind_vertex_buffer(PGRAPHState *pg, uint16_t inline_map,
-                               VkDeviceSize offset)
-{
-    PGRAPHVkState *r = pg->vk_renderer_state;
-
-    if (r->num_active_vertex_binding_descriptions == 0) {
-        return;
-    }
-
-    VkBuffer buffers[NV2A_VERTEXSHADER_ATTRIBUTES];
-    VkDeviceSize offsets[NV2A_VERTEXSHADER_ATTRIBUTES];
-
-    for (int i = 0; i < r->num_active_vertex_binding_descriptions; i++) {
-        int attr_idx = r->vertex_attribute_descriptions[i].location;
-        int buffer_idx = (inline_map & (1 << attr_idx)) ? BUFFER_VERTEX_INLINE :
-                                                          BUFFER_VERTEX_RAM;
-        buffers[i] = r->storage_buffers[buffer_idx].buffer;
-        offsets[i] = offset + r->vertex_attribute_offsets[attr_idx];
-    }
-
-    vkCmdBindVertexBuffers(r->command_buffer, 0,
-                           r->num_active_vertex_binding_descriptions, buffers,
-                           offsets);
-}
-
-static void bind_inline_vertex_buffer(PGRAPHState *pg, VkDeviceSize offset)
-{
-    bind_vertex_buffer(pg, 0xffff, offset);
-}
-
 void pgraph_vk_set_surface_dirty(PGRAPHState *pg, bool color, bool zeta)
 {
     NV2A_DPRINTF("pgraph_set_surface_dirty(%d, %d) -- %d %d\n", color, zeta,
@@ -1876,158 +1779,34 @@ static bool ensure_buffer_space(PGRAPHState *pg, int index, VkDeviceSize size)
     return false;
 }
 
-static void get_size_and_count_for_format(VkFormat fmt, size_t *size, size_t *count)
-{
-    static const struct {
-        size_t size;
-        size_t count;
-    } table[] = {
-        [VK_FORMAT_R8_UNORM] =              { 1, 1 },
-        [VK_FORMAT_R8G8_UNORM] =            { 1, 2 },
-        [VK_FORMAT_R8G8B8_UNORM] =          { 1, 3 },
-        [VK_FORMAT_R8G8B8A8_UNORM] =        { 1, 4 },
-        [VK_FORMAT_R16_SNORM] =             { 2, 1 },
-        [VK_FORMAT_R16G16_SNORM] =          { 2, 2 },
-        [VK_FORMAT_R16G16B16_SNORM] =       { 2, 3 },
-        [VK_FORMAT_R16G16B16A16_SNORM] =    { 2, 4 },
-        [VK_FORMAT_R16_SSCALED] =           { 2, 1 },
-        [VK_FORMAT_R16G16_SSCALED] =        { 2, 2 },
-        [VK_FORMAT_R16G16B16_SSCALED] =     { 2, 3 },
-        [VK_FORMAT_R16G16B16A16_SSCALED] =  { 2, 4 },
-        [VK_FORMAT_R32_SFLOAT] =            { 4, 1 },
-        [VK_FORMAT_R32G32_SFLOAT] =         { 4, 2 },
-        [VK_FORMAT_R32G32B32_SFLOAT] =      { 4, 3 },
-        [VK_FORMAT_R32G32B32A32_SFLOAT] =   { 4, 4 },
-        [VK_FORMAT_R32_SINT] =              { 4, 1 },
-    };
-
-    assert(fmt < ARRAY_SIZE(table));
-    assert(table[fmt].size);
-
-    *size = table[fmt].size;
-    *count = table[fmt].count;
-}
-
-typedef struct VertexBufferRemap {
-    uint16_t attributes;
-    size_t buffer_space_required;
-    struct {
-        VkDeviceAddress offset;
-        VkDeviceSize old_stride;
-        VkDeviceSize new_stride;
-    } map[NV2A_VERTEXSHADER_ATTRIBUTES];
-} VertexBufferRemap;
-
-static VertexBufferRemap remap_unaligned_attributes(PGRAPHState *pg,
-                                                    uint32_t num_vertices)
+static void draw_prims(PGRAPHState *pg, PrimRewrite prims,
+                       VkDeviceSize vertex_data_offset)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
 
-    VertexBufferRemap remap = {0};
+    VkDeviceSize record_size = PRIM_RECORD_WORDS * sizeof(uint32_t);
+    VkDeviceSize record_offset = pgraph_vk_update_prim_buffer(
+        pg, prims.records, prims.num_prims * record_size);
+    VkDeviceSize index_offset = pgraph_vk_update_index_buffer(
+        pg, prims.indices, prims.num_indices * sizeof(uint32_t));
+    ShaderUniformLayout *layout =
+        &r->shader_binding->vsh.module_info->push_constants;
+    VshDrawParams params;
+    int num_params = pgraph_glsl_get_vsh_draw_params(
+        pg, &r->shader_binding->state.vsh, vertex_data_offset, prims.lead_index,
+        record_offset / record_size, params);
 
-    VkDeviceAddress output_offset = 0;
-
-    for (int attr_id = 0; attr_id < NV2A_VERTEXSHADER_ATTRIBUTES; attr_id++) {
-        int desc_loc = r->vertex_attribute_to_description_location[attr_id];
-        if (desc_loc < 0) {
-            continue;
-        }
-
-        VkVertexInputBindingDescription *desc =
-            &r->vertex_binding_descriptions[desc_loc];
-        VkVertexInputAttributeDescription *attr =
-            &r->vertex_attribute_descriptions[desc_loc];
-
-        size_t element_size, element_count;
-        get_size_and_count_for_format(attr->format, &element_size, &element_count);
-
-        bool offset_valid =
-            (r->vertex_attribute_offsets[attr_id] % element_size == 0);
-        bool stride_valid = (desc->stride % element_size == 0);
-
-        if (offset_valid && stride_valid) {
-            continue;
-        }
-
-        remap.attributes |= 1 << attr_id;
-        remap.map[attr_id].offset = ROUND_UP(output_offset, element_size);
-        remap.map[attr_id].old_stride = desc->stride;
-        remap.map[attr_id].new_stride = element_size * element_count;
-
-        // fprintf(stderr,
-        //         "attr %02d remapped: "
-        //         "%08" HWADDR_PRIx "->%08" HWADDR_PRIx " "
-        //         "stride=%d->%zd\n",
-        //         attr_id, r->vertex_attribute_offsets[attr_id],
-        //         remap.map[attr_id].offset,
-        //         remap.map[attr_id].old_stride,
-        //         remap.map[attr_id].new_stride);
-
-        output_offset =
-            remap.map[attr_id].offset + remap.map[attr_id].new_stride * num_vertices;
-        desc->stride = remap.map[attr_id].new_stride;
-    }
-
-    remap.buffer_space_required = output_offset;
-
-    // reserve space
-    if (remap.attributes) {
-        StorageBuffer *buffer = &r->storage_buffers[BUFFER_VERTEX_INLINE_STAGING];
-        VkDeviceSize starting_offset = ROUND_UP(buffer->buffer_offset, 16);
-        size_t total_space_required =
-            (starting_offset - buffer->buffer_offset) + remap.buffer_space_required;
-        ensure_buffer_space(pg, BUFFER_VERTEX_INLINE_STAGING, total_space_required);
-        buffer->buffer_offset = ROUND_UP(buffer->buffer_offset, 16);
-    }
-
-    return remap;
-}
-
-static void copy_remapped_attributes_to_inline_buffer(PGRAPHState *pg,
-                                                      VertexBufferRemap remap,
-                                                      uint32_t start_vertex,
-                                                      uint32_t num_vertices)
-{
-    NV2AState *d = container_of(pg, NV2AState, pgraph);
-    PGRAPHVkState *r = pg->vk_renderer_state;
-    StorageBuffer *buffer = &r->storage_buffers[BUFFER_VERTEX_INLINE_STAGING];
-
-    if (!remap.attributes) {
-        return;
-    }
-
-    assert(pgraph_vk_buffer_has_space_for(pg, BUFFER_VERTEX_INLINE_STAGING,
-                                          remap.buffer_space_required, 256));
-
-    // FIXME: SIMD memcpy
-    // FIXME: Caching
-    // FIXME: Account for only what is drawn
-    assert(start_vertex == 0);
-    assert(buffer->mapped);
-
-    // Copy vertex data
-    for (int attr_id = 0; attr_id < NV2A_VERTEXSHADER_ATTRIBUTES; attr_id++) {
-        if (!(remap.attributes & (1 << attr_id))) {
-            continue;
-        }
-
-        VkDeviceSize attr_buffer_offset =
-            buffer->buffer_offset + remap.map[attr_id].offset;
-
-        uint8_t *out_ptr = buffer->mapped + attr_buffer_offset;
-        uint8_t *in_ptr = d->vram_ptr + r->vertex_attribute_offsets[attr_id];
-
-        for (int vertex_id = 0; vertex_id < num_vertices; vertex_id++) {
-            memcpy(out_ptr, in_ptr, remap.map[attr_id].new_stride);
-            out_ptr += remap.map[attr_id].new_stride;
-            in_ptr += remap.map[attr_id].old_stride;
-        }
-
-        r->vertex_attribute_offsets[attr_id] = attr_buffer_offset;
-    }
-
-
-    buffer->buffer_offset += remap.buffer_space_required;
+    begin_draw(pg);
+    vkCmdPushConstants(
+        r->command_buffer, r->pipeline_binding->layout,
+        VK_SHADER_STAGE_VERTEX_BIT,
+        layout->uniforms[uniform_index(layout, "drawParams") - 1].offset,
+        num_params * sizeof(uint32_t), params);
+    vkCmdBindIndexBuffer(r->command_buffer,
+                         r->storage_buffers[BUFFER_INDEX].buffer, index_offset,
+                         VK_INDEX_TYPE_UINT32);
+    vkCmdDrawIndexed(r->command_buffer, prims.num_indices, 1, 0, 0, 0);
+    end_draw(pg);
 }
 
 void pgraph_vk_flush_draw(NV2AState *d)
@@ -2042,8 +1821,27 @@ void pgraph_vk_flush_draw(NV2AState *d)
 
     r->num_vertex_ram_buffer_syncs = 0;
 
+    PrimAssemblyState assembly = {
+        .primitive_mode = pg->primitive_mode,
+        .polygon_mode = (enum ShaderPolygonMode)GET_MASK(
+            pgraph_reg_r(pg, NV_PGRAPH_SETUPRASTER),
+            NV_PGRAPH_SETUPRASTER_FRONTFACEMODE),
+        .last_provoking = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CONTROL_3),
+                                   NV_PGRAPH_CONTROL_3_PROVOKING_VERTEX) ==
+                          NV_PGRAPH_CONTROL_3_PROVOKING_VERTEX_LAST,
+        .flat_shading = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CONTROL_3),
+                                 NV_PGRAPH_CONTROL_3_SHADEMODE) ==
+                        NV_PGRAPH_CONTROL_3_SHADEMODE_FLAT,
+    };
+    PrimRewrite prims;
+    const char *marker;
+    void *vertex_data[NV2A_VERTEXSHADER_ATTRIBUTES];
+    VkDeviceSize vertex_data_sizes[NV2A_VERTEXSHADER_ATTRIBUTES];
+    VkDeviceSize vertex_data_size = 0;
+    int num_vertex_data = 0;
+
     if (pg->draw_arrays_length) {
-        NV2A_VK_DGROUP_BEGIN("Draw Arrays");
+        marker = "Draw Arrays";
         nv2a_profile_inc_counter(NV2A_PROF_DRAW_ARRAYS);
 
         assert(pg->inline_elements_length == 0);
@@ -2053,42 +1851,21 @@ void pgraph_vk_flush_draw(NV2AState *d)
         pgraph_vk_bind_vertex_attributes(d, pg->draw_arrays_min_start,
                                          pg->draw_arrays_max_count - 1, false,
                                          0, pg->draw_arrays_max_count - 1);
-        uint32_t min_element = INT_MAX;
-        uint32_t max_element = 0;
-        for (int i = 0; i < pg->draw_arrays_length; i++) {
-            min_element = MIN(pg->draw_arrays_start[i], min_element);
-            max_element = MAX(max_element, pg->draw_arrays_start[i] + pg->draw_arrays_count[i]);
-        }
         sync_vertex_ram_buffer(pg);
-        VertexBufferRemap remap = remap_unaligned_attributes(pg, max_element);
-
-        begin_pre_draw(pg);
-        copy_remapped_attributes_to_inline_buffer(pg, remap, 0, max_element);
-        pgraph_vk_begin_debug_marker(r, r->command_buffer, RGBA_BLUE,
-                                     "Draw Arrays");
-        begin_draw(pg);
-        bind_vertex_buffer(pg, remap.attributes, 0);
         for (int i = 0; i < pg->draw_arrays_length; i++) {
-            uint32_t start = pg->draw_arrays_start[i],
-                     count = pg->draw_arrays_count[i];
-            NV2A_VK_DPRINTF("- [%d] Start:%d Count:%d", i, start, count);
-            vkCmdDraw(r->command_buffer, count, 1, start, 0);
+            assembly.lead_index =
+                MAX(assembly.lead_index,
+                    pg->draw_arrays_start[i] + pg->draw_arrays_count[i]);
         }
-        end_draw(pg);
-        pgraph_vk_end_debug_marker(r, r->command_buffer);
-
-        NV2A_VK_DGROUP_END();
+        prims = pgraph_prim_rewrite_ranges(
+            &r->prim_rewrite_buf, assembly, pg->draw_arrays_start,
+            pg->draw_arrays_count, pg->draw_arrays_length);
     } else if (pg->inline_elements_length) {
-        NV2A_VK_DGROUP_BEGIN("Inline Elements");
+        marker = "Inline Elements";
         assert(pg->inline_buffer_length == 0);
         assert(pg->inline_array_length == 0);
 
         nv2a_profile_inc_counter(NV2A_PROF_INLINE_ELEMENTS);
-
-        size_t index_data_size =
-            pg->inline_elements_length * sizeof(pg->inline_elements[0]);
-
-        ensure_buffer_space(pg, BUFFER_INDEX_STAGING, index_data_size);
 
         uint32_t min_element = (uint32_t)-1;
         uint32_t max_element = 0;
@@ -2100,69 +1877,33 @@ void pgraph_vk_flush_draw(NV2AState *d)
             d, min_element, max_element, false, 0,
             pg->inline_elements[pg->inline_elements_length - 1]);
         sync_vertex_ram_buffer(pg);
-        VertexBufferRemap remap = remap_unaligned_attributes(pg, max_element + 1);
-
-        begin_pre_draw(pg);
-        copy_remapped_attributes_to_inline_buffer(pg, remap, 0, max_element + 1);
-        VkDeviceSize buffer_offset = pgraph_vk_update_index_buffer(
-            pg, pg->inline_elements, index_data_size);
-        pgraph_vk_begin_debug_marker(r, r->command_buffer, RGBA_BLUE,
-                                     "Inline Elements");
-        begin_draw(pg);
-        bind_vertex_buffer(pg, remap.attributes, 0);
-        vkCmdBindIndexBuffer(r->command_buffer,
-                             r->storage_buffers[BUFFER_INDEX].buffer,
-                             buffer_offset, VK_INDEX_TYPE_UINT32);
-        vkCmdDrawIndexed(r->command_buffer, pg->inline_elements_length, 1, 0, 0,
-                         0);
-        end_draw(pg);
-        pgraph_vk_end_debug_marker(r, r->command_buffer);
-
-        NV2A_VK_DGROUP_END();
+        assembly.lead_index = max_element + 1;
+        prims = pgraph_prim_rewrite_indexed(&r->prim_rewrite_buf, assembly,
+                                            pg->inline_elements,
+                                            pg->inline_elements_length);
     } else if (pg->inline_buffer_length) {
-        NV2A_VK_DGROUP_BEGIN("Inline Buffer");
+        marker = "Inline Buffer";
         nv2a_profile_inc_counter(NV2A_PROF_INLINE_BUFFERS);
         assert(pg->inline_array_length == 0);
 
-        size_t vertex_data_size = pg->inline_buffer_length * sizeof(float) * 4;
-        void *data[NV2A_VERTEXSHADER_ATTRIBUTES];
-        size_t sizes[NV2A_VERTEXSHADER_ATTRIBUTES];
-        size_t offset = 0;
-
-        pgraph_vk_bind_vertex_attributes_inline(d);
-        for (int i = 0; i < r->num_active_vertex_attribute_descriptions; i++) {
-            int attr_index = r->vertex_attribute_descriptions[i].location;
-
-            VertexAttribute *attr = &pg->vertex_attributes[attr_index];
-            r->vertex_attribute_offsets[attr_index] = offset;
-
-            data[i] = attr->inline_buffer;
-            sizes[i] = vertex_data_size;
-
-            attr->inline_buffer_populated = false;
-            offset += vertex_data_size;
+        for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
+            VertexAttribute *attr = &pg->vertex_attributes[i];
+            if (attr->inline_buffer_populated) {
+                vertex_data[num_vertex_data] = attr->inline_buffer;
+                vertex_data_sizes[num_vertex_data++] =
+                    pg->inline_buffer_length * sizeof(float) * 4;
+            }
         }
-        ensure_buffer_space(pg, BUFFER_VERTEX_INLINE_STAGING, offset);
-
-        begin_pre_draw(pg);
-        VkDeviceSize buffer_offset = pgraph_vk_update_vertex_inline_buffer(
-            pg, data, sizes, r->num_active_vertex_attribute_descriptions);
-        pgraph_vk_begin_debug_marker(r, r->command_buffer, RGBA_BLUE,
-                                     "Inline Buffer");
-        begin_draw(pg);
-        bind_inline_vertex_buffer(pg, buffer_offset);
-        vkCmdDraw(r->command_buffer, pg->inline_buffer_length, 1, 0, 0);
-        end_draw(pg);
-        pgraph_vk_end_debug_marker(r, r->command_buffer);
-
-        NV2A_VK_DGROUP_END();
+        pgraph_vk_bind_vertex_attributes_inline(d);
+        for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
+            pg->vertex_attributes[i].inline_buffer_populated = false;
+        }
+        assembly.lead_index = pg->inline_buffer_length;
+        prims = pgraph_prim_rewrite_sequential(&r->prim_rewrite_buf, assembly,
+                                               0, pg->inline_buffer_length);
     } else if (pg->inline_array_length) {
-        NV2A_VK_DGROUP_BEGIN("Inline Array");
+        marker = "Inline Array";
         nv2a_profile_inc_counter(NV2A_PROF_INLINE_ARRAYS);
-
-        VkDeviceSize inline_array_data_size = pg->inline_array_length * 4;
-        ensure_buffer_space(pg, BUFFER_VERTEX_INLINE_STAGING,
-                               inline_array_data_size);
 
         unsigned int offset = 0;
         for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
@@ -2186,20 +1927,44 @@ void pgraph_vk_flush_draw(NV2AState *d)
         NV2A_DPRINTF("draw inline array %d, %d\n", vertex_size, index_count);
         pgraph_vk_bind_vertex_attributes(d, 0, index_count - 1, true,
                                          vertex_size, index_count - 1);
-
-        begin_pre_draw(pg);
-        void *inline_array_data = pg->inline_array;
-        VkDeviceSize buffer_offset = pgraph_vk_update_vertex_inline_buffer(
-            pg, &inline_array_data, &inline_array_data_size, 1);
-        pgraph_vk_begin_debug_marker(r, r->command_buffer, RGBA_BLUE,
-                                     "Inline Array");
-        begin_draw(pg);
-        bind_inline_vertex_buffer(pg, buffer_offset);
-        vkCmdDraw(r->command_buffer, index_count, 1, 0, 0);
-        end_draw(pg);
-        pgraph_vk_end_debug_marker(r, r->command_buffer);
-        NV2A_VK_DGROUP_END();
+        vertex_data[0] = pg->inline_array;
+        vertex_data_sizes[0] = pg->inline_array_length * 4;
+        num_vertex_data = 1;
+        assembly.lead_index = index_count;
+        prims = pgraph_prim_rewrite_sequential(&r->prim_rewrite_buf, assembly,
+                                               0, index_count);
     } else {
         NV2A_VK_DPRINTF("EMPTY NV097_SET_BEGIN_END");
+        return;
     }
+
+    if (!prims.num_prims) {
+        return;
+    }
+
+    for (int i = 0; i < num_vertex_data; i++) {
+        vertex_data_size += vertex_data_sizes[i];
+    }
+
+    ensure_buffer_space(pg, BUFFER_PRIM_STAGING,
+                        (prims.num_prims + 1) * PRIM_RECORD_WORDS *
+                            sizeof(uint32_t));
+    ensure_buffer_space(pg, BUFFER_INDEX_STAGING,
+                        (prims.num_indices + 1) * sizeof(uint32_t));
+    if (num_vertex_data) {
+        ensure_buffer_space(pg, BUFFER_VERTEX_INLINE_STAGING,
+                            vertex_data_size + 4);
+    }
+
+    NV2A_VK_DGROUP_BEGIN("%s", marker);
+    begin_pre_draw(pg);
+    VkDeviceSize vertex_data_offset = 0;
+    if (num_vertex_data) {
+        vertex_data_offset = pgraph_vk_update_vertex_inline_buffer(
+            pg, vertex_data, vertex_data_sizes, num_vertex_data);
+    }
+    pgraph_vk_begin_debug_marker(r, r->command_buffer, RGBA_BLUE, "%s", marker);
+    draw_prims(pg, prims, vertex_data_offset);
+    pgraph_vk_end_debug_marker(r, r->command_buffer);
+    NV2A_VK_DGROUP_END();
 }

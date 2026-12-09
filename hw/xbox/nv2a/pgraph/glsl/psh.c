@@ -845,7 +845,7 @@ static MString* psh_convert(struct PixelShader *ps)
 {
     MString *preflight = mstring_new();
     pgraph_glsl_get_vtx_header(preflight, ps->opts.vulkan,
-                             ps->state->smooth_shading, true, false, false);
+                               ps->state->smooth_shading, true);
 
     if (ps->opts.vulkan) {
         mstring_append_fmt(
@@ -1108,10 +1108,12 @@ static MString* psh_convert(struct PixelShader *ps)
 
     MString *vars = mstring_new();
     if (ps->state->light_two_side) {
-        /* FIXME: gl_FrontFacing is always true for the line and point
-         * primitives emitted by the geometry shader for POLY_MODE_LINE and
-         * POLY_MODE_POINT, so back facing polygons drawn in those modes get the
-         * front colors. See the matching culling TODO in geom.c. */
+        /*
+         * FIXME: gl_FrontFacing is always true for the line and point
+         * primitives drawn for POLY_MODE_LINE and POLY_MODE_POINT, so back
+         * facing polygons drawn in those modes get the front colors. They are
+         * not culled either.
+         */
         mstring_append(vars, "vec4 pD0 = gl_FrontFacing ? vtxD0 : vtxB0;\n"
                              "vec4 pD1 = gl_FrontFacing ? vtxD1 : vtxB1;\n");
     } else {

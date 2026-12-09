@@ -19,6 +19,7 @@
  * License along with this library; if not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "qemu/units.h"
 #include "hw/xbox/nv2a/nv2a_regs.h"
 #include "hw/xbox/nv2a/debug_gl.h"
 #include <hw/xbox/nv2a/nv2a_int.h>
@@ -64,6 +65,88 @@ void pgraph_gl_update_entire_memory_buffer(NV2AState *d)
     glBufferSubData(GL_ARRAY_BUFFER, 0, memory_region_size(d->vram), d->vram_ptr);
 }
 
+static void bind_vertex_data(PGRAPHGLState *r, GLuint buffer, GLuint texture,
+                             size_t offset)
+{
+    if (r->supported_extensions.shader_storage_buffer_object) {
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,
+                         PGRAPH_GL_VERTEX_DATA_BINDING, buffer);
+    } else {
+        glActiveTexture(GL_TEXTURE0 + PGRAPH_GL_VERTEX_DATA_TEXTURE_UNIT);
+        glBindTexture(GL_TEXTURE_BUFFER, texture);
+        glActiveTexture(GL_TEXTURE0);
+    }
+    r->vertex_data_offset = offset;
+}
+
+static void stream_buffer_respecify(PGRAPHGLState *r, StreamBuffer *stream,
+                                    size_t size)
+{
+    stream->size = size;
+    stream->offset = 0;
+
+    if (!r->supported_extensions.buffer_storage) {
+        glBindBuffer(GL_ARRAY_BUFFER, stream->gl_buffer);
+        glBufferData(GL_ARRAY_BUFFER, size, NULL, GL_STREAM_DRAW);
+        return;
+    }
+
+    /* Storage is immutable, so replace the buffer */
+    const GLbitfield flags =
+        GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
+    glDeleteBuffers(1, &stream->gl_buffer);
+    glGenBuffers(1, &stream->gl_buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, stream->gl_buffer);
+    glBufferStorage(GL_ARRAY_BUFFER, size, NULL, flags);
+    stream->mapping = glMapBufferRange(GL_ARRAY_BUFFER, 0, size, flags);
+
+    if (stream->gl_texture) {
+        glBindTexture(GL_TEXTURE_BUFFER, stream->gl_texture);
+        glTexBuffer(GL_TEXTURE_BUFFER, GL_R32UI, stream->gl_buffer);
+    }
+}
+
+/* Returns space for new data. Must be followed by stream_buffer_commit(). */
+static void *stream_buffer_reserve(PGRAPHGLState *r, StreamBuffer *stream,
+                                   size_t size, size_t alignment,
+                                   size_t *offset)
+{
+    *offset = ROUND_UP(stream->offset, alignment);
+    if (*offset + size > stream->size) {
+        stream_buffer_respecify(
+            r, stream, MAX(stream->size, MAX(4 * MiB, pow2ceil(size))));
+        *offset = 0;
+    }
+    stream->offset = *offset + size;
+
+    if (stream->mapping) {
+        return stream->mapping + *offset;
+    }
+
+    glBindBuffer(GL_ARRAY_BUFFER, stream->gl_buffer);
+    return glMapBufferRange(GL_ARRAY_BUFFER, *offset, size,
+                            GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT |
+                                GL_MAP_UNSYNCHRONIZED_BIT);
+}
+
+static void stream_buffer_commit(StreamBuffer *stream)
+{
+    if (!stream->mapping) {
+        glUnmapBuffer(GL_ARRAY_BUFFER);
+    }
+}
+
+static size_t stream_buffer_append(PGRAPHGLState *r, StreamBuffer *stream,
+                                   const void *data, size_t size,
+                                   size_t alignment)
+{
+    size_t offset;
+    void *ptr = stream_buffer_reserve(r, stream, size, alignment, &offset);
+    memcpy(ptr, data, size);
+    stream_buffer_commit(stream);
+    return offset;
+}
+
 void pgraph_gl_bind_vertex_attributes(NV2AState *d, unsigned int min_element,
                                    unsigned int max_element, bool inline_data,
                                    unsigned int inline_stride,
@@ -82,71 +165,24 @@ void pgraph_gl_bind_vertex_attributes(NV2AState *d, unsigned int min_element,
         NV2A_GL_DGROUP_BEGIN("%s (num_elements: %d)", __func__, num_elements);
     }
 
-    pg->compressed_attrs = 0;
+    memset(&pg->vertex_fetch, 0, sizeof(pg->vertex_fetch));
 
     for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
         VertexAttribute *attr = &pg->vertex_attributes[i];
 
         if (!attr->count) {
-            glDisableVertexAttribArray(i);
-            glVertexAttrib4fv(i, attr->inline_value);
             continue;
         }
 
         NV2A_DPRINTF("vertex data array format=%d, count=%d, stride=%d\n",
                      attr->format, attr->count, attr->stride);
 
-        GLint gl_count = attr->count;
-        GLenum gl_type;
-        GLboolean gl_normalize;
-        bool needs_conversion = false;
-
-        switch (attr->format) {
-        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_D3D:
-            gl_type = GL_UNSIGNED_BYTE;
-            gl_normalize = GL_TRUE;
-            // http://www.opengl.org/registry/specs/ARB/vertex_array_bgra.txt
-            gl_count = GL_BGRA;
-            break;
-        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_OGL:
-            gl_type = GL_UNSIGNED_BYTE;
-            gl_normalize = GL_TRUE;
-            break;
-        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_S1:
-            gl_type = GL_SHORT;
-            gl_normalize = GL_TRUE;
-            break;
-        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F:
-            gl_type = GL_FLOAT;
-            gl_normalize = GL_FALSE;
-            break;
-        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_S32K:
-            gl_type = GL_SHORT;
-            gl_normalize = GL_FALSE;
-            break;
-        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_CMP:
-            /* 3 signed, normalized components packed in 32-bits. (11,11,10) */
-            gl_type = GL_INT;
-            assert(attr->count == 1);
-            needs_conversion = true;
-            break;
-        default:
-            fprintf(stderr, "Unknown vertex type: 0x%x\n", attr->format);
-            assert(!"Unknown vertex type");
-            break;
-        }
-
         nv2a_profile_inc_counter(NV2A_PROF_ATTR_BIND);
         hwaddr attrib_data_addr;
         size_t stride;
 
-        if (needs_conversion) {
-            pg->compressed_attrs |= (1 << i);
-        }
-
         hwaddr start = 0;
         if (inline_data) {
-            glBindBuffer(GL_ARRAY_BUFFER, r->gl_inline_array_buffer);
             attrib_data_addr = attr->inline_array_offset;
             stride = inline_stride;
         } else {
@@ -177,22 +213,20 @@ void pgraph_gl_bind_vertex_attributes(NV2AState *d, unsigned int min_element,
             // Stride of 0 indicates that only the first element should be
             // used.
             pgraph_update_inline_value(attr, last_entry);
-            glDisableVertexAttribArray(i);
-            glVertexAttrib4fv(i, attr->inline_value);
             continue;
         }
 
-        if (needs_conversion) {
-            glVertexAttribIPointer(i, gl_count, gl_type, stride,
-                                   (void *)attrib_data_addr);
-        } else {
-            glVertexAttribPointer(i, gl_count, gl_type, gl_normalize, stride,
-                                  (void *)attrib_data_addr);
-        }
+        pg->vertex_fetch.format[i] = attr->format;
+        pg->vertex_fetch.count[i] = attr->count;
+        pg->vertex_fetch.offset[i] = attrib_data_addr;
+        pg->vertex_fetch.stride[i] = stride;
 
-        glEnableVertexAttribArray(i);
         last_entry += stride * provoking_element_index;
         pgraph_update_inline_value(attr, last_entry);
+    }
+
+    if (!inline_data) {
+        bind_vertex_data(r, r->gl_memory_buffer, r->gl_memory_texture, 0);
     }
 
     NV2A_GL_DGROUP_END();
@@ -225,60 +259,154 @@ unsigned int pgraph_gl_bind_inline_array(NV2AState *d)
     NV2A_DPRINTF("draw inline array %d, %d\n", vertex_size, index_count);
 
     nv2a_profile_inc_counter(NV2A_PROF_GEOM_BUFFER_UPDATE_2);
-    glBindBuffer(GL_ARRAY_BUFFER, r->gl_inline_array_buffer);
-    GLsizeiptr buffer_size = index_count * vertex_size;
-    glBufferData(GL_ARRAY_BUFFER, buffer_size, NULL, GL_STREAM_DRAW);
-    glBufferSubData(GL_ARRAY_BUFFER, 0, buffer_size, pg->inline_array);
+    size_t offset_in_stream =
+        stream_buffer_append(r, &r->inline_vertex_stream, pg->inline_array,
+                             pg->inline_array_length * 4, 4);
+    bind_vertex_data(r, r->inline_vertex_stream.gl_buffer,
+                     r->inline_vertex_stream.gl_texture, offset_in_stream);
     pgraph_gl_bind_vertex_attributes(d, 0, index_count-1, true, vertex_size,
                                   index_count-1);
 
     return index_count;
 }
 
-static void vertex_cache_entry_init(Lru *lru, LruNode *node, const void *key)
+void pgraph_gl_bind_inline_buffer(NV2AState *d)
 {
-    VertexLruNode *vnode = container_of(node, VertexLruNode, node);
-    memcpy(&vnode->key, key, sizeof(struct VertexKey));
-    vnode->initialized = false;
+    PGRAPHState *pg = &d->pgraph;
+    PGRAPHGLState *r = pg->gl_renderer_state;
+
+    size_t attr_size = pg->inline_buffer_length * sizeof(float) * 4;
+    int num_populated = 0;
+    for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
+        num_populated += pg->vertex_attributes[i].inline_buffer_populated;
+    }
+
+    size_t offset_in_stream = 0;
+    uint8_t *ptr = NULL;
+    if (num_populated) {
+        ptr = stream_buffer_reserve(r, &r->inline_vertex_stream,
+                                    num_populated * attr_size, 4,
+                                    &offset_in_stream);
+    }
+
+    memset(&pg->vertex_fetch, 0, sizeof(pg->vertex_fetch));
+
+    size_t offset = 0;
+    for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
+        VertexAttribute *attr = &pg->vertex_attributes[i];
+        if (!attr->inline_buffer_populated) {
+            continue;
+        }
+
+        nv2a_profile_inc_counter(NV2A_PROF_GEOM_BUFFER_UPDATE_3);
+        memcpy(ptr + offset, attr->inline_buffer, attr_size);
+
+        pg->vertex_fetch.format[i] = NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F;
+        pg->vertex_fetch.count[i] = 4;
+        pg->vertex_fetch.offset[i] = offset;
+        pg->vertex_fetch.stride[i] = sizeof(float) * 4;
+        offset += attr_size;
+
+        attr->inline_buffer_populated = false;
+        memcpy(attr->inline_value,
+               attr->inline_buffer + (pg->inline_buffer_length - 1) * 4,
+               sizeof(attr->inline_value));
+    }
+
+    if (num_populated) {
+        stream_buffer_commit(&r->inline_vertex_stream);
+    }
+    bind_vertex_data(r, r->inline_vertex_stream.gl_buffer,
+                     r->inline_vertex_stream.gl_texture, offset_in_stream);
 }
 
-static bool vertex_cache_entry_compare(Lru *lru, LruNode *node, const void *key)
+void pgraph_gl_draw_prims(PGRAPHState *pg, PrimRewrite prims)
 {
-    VertexLruNode *vnode = container_of(node, VertexLruNode, node);
-    return memcmp(&vnode->key, key, sizeof(VertexKey));
+    PGRAPHGLState *r = pg->gl_renderer_state;
+
+    if (!prims.num_prims) {
+        return;
+    }
+
+    size_t record_size = PRIM_RECORD_WORDS * sizeof(uint32_t);
+    size_t record_offset =
+        stream_buffer_append(r, &r->prim_record_stream, prims.records,
+                             prims.num_prims * record_size, record_size);
+    size_t index_offset = stream_buffer_append(
+        r, &r->index_stream, prims.indices,
+        prims.num_indices * sizeof(uint32_t), sizeof(uint32_t));
+
+    if (r->supported_extensions.shader_storage_buffer_object) {
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, PGRAPH_GL_PRIM_DATA_BINDING,
+                         r->prim_record_stream.gl_buffer);
+    }
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, r->index_stream.gl_buffer);
+
+    VshDrawParams params;
+    int num_params = pgraph_glsl_get_vsh_draw_params(
+        pg, &r->shader_binding->state.vsh, r->vertex_data_offset,
+        prims.lead_index, record_offset / record_size, params);
+    glUniform1uiv(r->shader_binding->draw_params_loc, num_params, params);
+    glDrawElements(r->shader_binding->gl_primitive_mode, prims.num_indices,
+                   GL_UNSIGNED_INT, (void *)index_offset);
 }
 
-static const size_t element_cache_size = 50*1024;
+static GLuint create_buffer_texture(GLuint buffer)
+{
+    GLuint texture;
+
+    glBindBuffer(GL_TEXTURE_BUFFER, buffer);
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_BUFFER, texture);
+    glTexBuffer(GL_TEXTURE_BUFFER, GL_R32UI, buffer);
+
+    return texture;
+}
+
+static void stream_buffer_init(StreamBuffer *stream, bool with_texture)
+{
+    memset(stream, 0, sizeof(*stream));
+    glGenBuffers(1, &stream->gl_buffer);
+    if (with_texture) {
+        stream->gl_texture = create_buffer_texture(stream->gl_buffer);
+    }
+}
+
+static void stream_buffer_finalize(StreamBuffer *stream)
+{
+    glDeleteTextures(1, &stream->gl_texture);
+    glDeleteBuffers(1, &stream->gl_buffer);
+    memset(stream, 0, sizeof(*stream));
+}
 
 void pgraph_gl_init_buffers(NV2AState *d)
 {
     PGRAPHState *pg = &d->pgraph;
     PGRAPHGLState *r = pg->gl_renderer_state;
 
-    lru_init(&r->element_cache);
-    r->element_cache_entries = g_malloc_n(element_cache_size, sizeof(VertexLruNode));
-    assert(r->element_cache_entries != NULL);
-    GLuint element_cache_buffers[element_cache_size];
-    glGenBuffers(element_cache_size, element_cache_buffers);
-    for (int i = 0; i < element_cache_size; i++) {
-        r->element_cache_entries[i].gl_buffer = element_cache_buffers[i];
-        lru_add_free(&r->element_cache, &r->element_cache_entries[i].node);
-    }
+    /* Vertex shaders read from buffer textures without storage buffers */
+    bool with_textures = !r->supported_extensions.shader_storage_buffer_object;
 
-    r->element_cache.init_node = vertex_cache_entry_init;
-    r->element_cache.compare_nodes = vertex_cache_entry_compare;
-
-    GLint max_vertex_attributes;
-    glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &max_vertex_attributes);
-    assert(max_vertex_attributes >= NV2A_VERTEXSHADER_ATTRIBUTES);
-
-    glGenBuffers(NV2A_VERTEXSHADER_ATTRIBUTES, r->gl_inline_buffer);
-    glGenBuffers(1, &r->gl_inline_array_buffer);
+    pgraph_prim_rewrite_init(&r->prim_rewrite_buf);
 
     glGenBuffers(1, &r->gl_memory_buffer);
     glBindBuffer(GL_ARRAY_BUFFER, r->gl_memory_buffer);
     glBufferData(GL_ARRAY_BUFFER, memory_region_size(d->vram),
                  NULL, GL_DYNAMIC_DRAW);
+    if (with_textures) {
+        GLint max_texture_buffer_size;
+        glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &max_texture_buffer_size);
+        assert(max_texture_buffer_size >= memory_region_size(d->vram) / 4);
+
+        r->gl_memory_texture = create_buffer_texture(r->gl_memory_buffer);
+    }
+
+    stream_buffer_init(&r->inline_vertex_stream, with_textures);
+    stream_buffer_init(&r->index_stream, false);
+
+    glActiveTexture(GL_TEXTURE0 + PGRAPH_GL_PRIM_DATA_TEXTURE_UNIT);
+    stream_buffer_init(&r->prim_record_stream, with_textures);
+    glActiveTexture(GL_TEXTURE0);
 
     glGenVertexArrays(1, &r->gl_vertex_array);
     glBindVertexArray(r->gl_vertex_array);
@@ -290,21 +418,13 @@ void pgraph_gl_finalize_buffers(PGRAPHState *pg)
 {
     PGRAPHGLState *r = pg->gl_renderer_state;
 
-    GLuint element_cache_buffers[element_cache_size];
-    for (int i = 0; i < element_cache_size; i++) {
-        element_cache_buffers[i] = r->element_cache_entries[i].gl_buffer;
-    }
-    glDeleteBuffers(element_cache_size, element_cache_buffers);
-    lru_flush(&r->element_cache);
+    stream_buffer_finalize(&r->inline_vertex_stream);
+    stream_buffer_finalize(&r->prim_record_stream);
+    stream_buffer_finalize(&r->index_stream);
+    pgraph_prim_rewrite_finalize(&r->prim_rewrite_buf);
 
-    g_free(r->element_cache_entries);
-    r->element_cache_entries = NULL;
-
-    glDeleteBuffers(NV2A_VERTEXSHADER_ATTRIBUTES, r->gl_inline_buffer);
-    memset(r->gl_inline_buffer, 0, sizeof(r->gl_inline_buffer));
-
-    glDeleteBuffers(1, &r->gl_inline_array_buffer);
-    r->gl_inline_array_buffer = 0;
+    glDeleteTextures(1, &r->gl_memory_texture);
+    r->gl_memory_texture = 0;
 
     glDeleteBuffers(1, &r->gl_memory_buffer);
     r->gl_memory_buffer = 0;

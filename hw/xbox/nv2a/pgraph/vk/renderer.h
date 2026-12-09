@@ -27,6 +27,7 @@
 #include "hw/hw.h"
 #include "hw/xbox/nv2a/nv2a_int.h"
 #include "hw/xbox/nv2a/nv2a_regs.h"
+#include "hw/xbox/nv2a/pgraph/prim_rewrite.h"
 #include "hw/xbox/nv2a/pgraph/surface.h"
 #include "hw/xbox/nv2a/pgraph/texture.h"
 #include "hw/xbox/nv2a/pgraph/glsl/shaders.h"
@@ -66,8 +67,6 @@ typedef struct PipelineKey {
     RenderPassState render_pass_state;
     ShaderState shader_state;
     uint32_t regs[9];
-    VkVertexInputBindingDescription binding_descriptions[NV2A_VERTEXSHADER_ATTRIBUTES];
-    VkVertexInputAttributeDescription attribute_descriptions[NV2A_VERTEXSHADER_ATTRIBUTES];
 } PipelineKey;
 
 typedef struct PipelineBinding {
@@ -87,6 +86,8 @@ enum Buffer {
     BUFFER_COMPUTE_SRC,
     BUFFER_INDEX,
     BUFFER_INDEX_STAGING,
+    BUFFER_PRIM,
+    BUFFER_PRIM_STAGING,
     BUFFER_VERTEX_RAM,
     BUFFER_VERTEX_INLINE,
     BUFFER_VERTEX_INLINE_STAGING,
@@ -164,10 +165,6 @@ typedef struct ShaderModuleCacheKey {
             GenVshGlslOptions glsl_opts;
         } vsh;
         struct {
-            GeomState state;
-            GenGeomGlslOptions glsl_opts;
-        } geom;
-        struct {
             PshState state;
             GenPshGlslOptions glsl_opts;
         } psh;
@@ -187,9 +184,6 @@ typedef struct ShaderBinding {
         ShaderModuleInfo *module_info;
         VshUniformLocs uniform_locs;
     } vsh;
-    struct {
-        ShaderModuleInfo *module_info;
-    } geom;
     struct {
         ShaderModuleInfo *module_info;
         PshUniformLocs uniform_locs;
@@ -370,19 +364,16 @@ typedef struct PGRAPHVkState {
     int descriptor_set_index;
 
     StorageBuffer storage_buffers[BUFFER_COUNT];
+    PrimRewriteBuf prim_rewrite_buf;
 
     MemorySyncRequirement vertex_ram_buffer_syncs[NV2A_VERTEXSHADER_ATTRIBUTES];
     size_t num_vertex_ram_buffer_syncs;
     unsigned long *uploaded_bitmap;
     size_t bitmap_size;
 
-    VkVertexInputAttributeDescription vertex_attribute_descriptions[NV2A_VERTEXSHADER_ATTRIBUTES];
-    int vertex_attribute_to_description_location[NV2A_VERTEXSHADER_ATTRIBUTES];
-    int num_active_vertex_attribute_descriptions;
-
-    VkVertexInputBindingDescription vertex_binding_descriptions[NV2A_VERTEXSHADER_ATTRIBUTES];
-    int num_active_vertex_binding_descriptions;
-    hwaddr vertex_attribute_offsets[NV2A_VERTEXSHADER_ATTRIBUTES];
+    /* BUFFER_VERTEX_RAM or BUFFER_VERTEX_INLINE */
+    int vertex_data_buffer;
+    int bound_vertex_data_buffer;
 
     QTAILQ_HEAD(, SurfaceBinding) surfaces;
     QTAILQ_HEAD(, SurfaceBinding) invalid_surfaces;
@@ -404,7 +395,6 @@ typedef struct PGRAPHVkState {
     ShaderBinding *shader_binding;
     ShaderModuleInfo *quad_vert_module, *solid_frag_module;
     bool shader_bindings_changed;
-    bool use_push_constants_for_uniform_attrs;
 
     Lru shader_module_cache;
     ShaderModuleCacheEntry *shader_module_cache_entries;
@@ -502,6 +492,8 @@ void pgraph_vk_update_vertex_ram_buffer(PGRAPHState *pg, hwaddr offset, void *da
                                     VkDeviceSize size);
 VkDeviceSize pgraph_vk_update_index_buffer(PGRAPHState *pg, void *data,
                                            VkDeviceSize size);
+VkDeviceSize pgraph_vk_update_prim_buffer(PGRAPHState *pg, void *data,
+                                          VkDeviceSize size);
 VkDeviceSize pgraph_vk_update_vertex_inline_buffer(PGRAPHState *pg, void **data,
                                                    VkDeviceSize *sizes,
                                                    size_t count);
@@ -600,9 +592,5 @@ void pgraph_vk_end_nondraw_commands(PGRAPHState *pg, VkCommandBuffer cmd);
 
 // blit.c
 void pgraph_vk_image_blit(NV2AState *d);
-
-// gpuprops.c
-void pgraph_vk_determine_gpu_properties(NV2AState *d);
-GPUProperties *pgraph_vk_get_gpu_properties(void);
 
 #endif
