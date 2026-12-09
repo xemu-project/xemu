@@ -34,19 +34,21 @@ if os_suffix != ''
   endif
   include_dir = include_directories(prefix / 'include')
 else
-  message('No prebuilt binaries available for "@0@". Building from source.'.format(host_os))
-  cargo = find_program('cargo', required: true)
+  message('No prebuilt binaries available for "@0@". Using source build.'.format(host_os))
   prefix = 'dsp56300-@0@'.format(ver)
-  src_archive = '@0@.tar.gz'.format(prefix)
-  url = 'https://github.com/xemu-project/dsp56300/archive/refs/tags/v@0@/@1@'.format(ver, src_archive)
-  if not fs.exists(src_archive)
-    message('Downloading dsp56300 @0@...'.format(ver))
-    run_command(find_program('curl'), '-fsSL', url, '-o', src_archive, check: true)
-  endif
-  run_command('tar', 'xzf', src_archive, '-C', meson.current_build_dir(), check: true)
   extracted_src_dir = meson.current_build_dir() / prefix
-  run_command(cargo, 'build', '--release', '--manifest-path', extracted_src_dir / 'Cargo.toml', '-p', 'dsp56300-emu-ffi', '--no-default-features', check: true)
   lib = extracted_src_dir / 'target' / 'release' / 'libdsp56300_emu_ffi.a'
+  if not fs.exists(lib)
+    cargo = find_program('cargo', required: true)
+    src_archive = '@0@.tar.gz'.format(prefix)
+    url = 'https://github.com/xemu-project/dsp56300/archive/refs/tags/v@0@/@1@'.format(ver, src_archive)
+    if not fs.exists(src_archive)
+      message('Downloading dsp56300 @0@...'.format(ver))
+      run_command(find_program('curl'), '-fsSL', url, '-o', src_archive, check: true)
+    endif
+    run_command('tar', 'xzf', src_archive, '-C', meson.current_build_dir(), check: true)
+    run_command(cargo, 'build', '--release', '--manifest-path', extracted_src_dir / 'Cargo.toml', '-p', 'dsp56300-emu-ffi', '--no-default-features', check: true)
+  endif
   include_dir = include_directories(prefix / 'crates' / 'emu-ffi' / 'include')
 endif
 
