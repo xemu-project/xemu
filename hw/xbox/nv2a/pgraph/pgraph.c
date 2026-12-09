@@ -193,6 +193,11 @@ void pgraph_write(void *opaque, hwaddr addr, uint64_t val, unsigned int size)
                     }
                 }
             }
+            memory_region_set_dirty(
+                &d->ramin, context_address,
+                (context_user & NV_PGRAPH_CTX_USER_CHANNEL_3D)
+                    ? vsh_const_offset + vsh_const_size
+                    : sizeof(context_user));
         }
 
         break;
