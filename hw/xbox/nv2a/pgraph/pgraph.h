@@ -292,6 +292,7 @@ void pgraph_check_within_begin_end_block(PGRAPHState *pg);
 
 void *pfifo_thread(void *arg);
 void pfifo_kick(NV2AState *d);
+void pfifo_wait_for_trap(NV2AState *d);
 
 void pgraph_renderer_register(const PGRAPHRenderer *renderer);
 
