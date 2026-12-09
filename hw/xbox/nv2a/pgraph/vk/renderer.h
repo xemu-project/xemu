@@ -42,7 +42,13 @@
 #include "constants.h"
 #include "glsl.h"
 
+#ifdef __APPLE__
+// No Vulkan driver for macOS can share image memory with OpenGL, so displayed
+// frames are copied instead.
+#define HAVE_EXTERNAL_MEMORY 0
+#else
 #define HAVE_EXTERNAL_MEMORY 1
+#endif
 
 typedef struct QueueFamilyIndices {
     int queue_family;
@@ -281,12 +287,18 @@ typedef struct PGRAPHVkDisplayState {
     int draw_time;
 
     // OpenGL Interop
+#if HAVE_EXTERNAL_MEMORY
 #ifdef WIN32
     HANDLE handle;
 #else
     int fd;
 #endif
     GLuint gl_memory_obj;
+#else
+    VkBuffer readback_buffer;
+    VmaAllocation readback_allocation;
+    void *readback_ptr;
+#endif
     GLuint gl_texture_id;
 } PGRAPHVkDisplayState;
 
