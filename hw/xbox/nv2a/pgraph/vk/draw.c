@@ -2171,6 +2171,11 @@ void pgraph_vk_flush_draw(NV2AState *d)
         unsigned int index_count = pg->inline_array_length * 4 / vertex_size;
 
         NV2A_DPRINTF("draw inline array %d, %d\n", vertex_size, index_count);
+        if (!index_count) {
+            NV2A_VK_DGROUP_END();
+            return;
+        }
+
         pgraph_vk_bind_vertex_attributes(d, 0, index_count - 1, true,
                                          vertex_size, index_count - 1);
 
