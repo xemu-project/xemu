@@ -62,6 +62,16 @@ typedef struct VertexAttribute {
     bool inline_buffer_populated;
 } VertexAttribute;
 
+/* Where the vertex shader finds each attribute of the current draw */
+typedef struct VertexFetch {
+    /* Attributes with a count of 0 take their inline value instead */
+    uint8_t format[NV2A_VERTEXSHADER_ATTRIBUTES];
+    uint8_t count[NV2A_VERTEXSHADER_ATTRIBUTES];
+    /* Byte offset of the first vertex and stride in the vertex data buffer */
+    int32_t offset[NV2A_VERTEXSHADER_ATTRIBUTES];
+    int32_t stride[NV2A_VERTEXSHADER_ATTRIBUTES];
+} VertexFetch;
+
 typedef struct Surface {
     bool draw_dirty;
     bool buffer_dirty;
@@ -98,15 +108,6 @@ typedef struct BetaState {
   uint32_t beta;
 } BetaState;
 
-typedef struct GPUProperties {
-    struct {
-        short tri;
-        short tri_strip0;
-        short tri_strip1;
-        short tri_fan;
-    } geom_shader_winding;
-} GPUProperties;
-
 typedef struct PGRAPHRenderer {
     CONFIG_DISPLAY_RENDERER type;
     const char *name;
@@ -133,7 +134,6 @@ typedef struct PGRAPHRenderer {
         void (*set_surface_scale_factor)(NV2AState *d, unsigned int scale);
         unsigned int (*get_surface_scale_factor)(NV2AState *d);
         int (*get_framebuffer_surface)(NV2AState *d);
-        GPUProperties *(*get_gpu_properties)(void);
     } ops;
 } PGRAPHRenderer;
 
@@ -217,9 +217,7 @@ typedef struct PGRAPHState {
     float point_params[8];
 
     VertexAttribute vertex_attributes[NV2A_VERTEXSHADER_ATTRIBUTES];
-    uint16_t compressed_attrs;
-    uint16_t uniform_attrs;
-    uint16_t swizzle_attrs;
+    VertexFetch vertex_fetch;
 
     unsigned int inline_array_length;
     uint32_t inline_array[NV2A_MAX_BATCH_LENGTH];

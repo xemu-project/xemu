@@ -28,6 +28,7 @@
 #include "qemu/lru.h"
 
 #include "hw/hw.h"
+#include "hw/xbox/nv2a/pgraph/prim_rewrite.h"
 
 #include "hw/xbox/nv2a/nv2a_int.h"
 #include "hw/xbox/nv2a/nv2a_regs.h"
@@ -37,6 +38,11 @@
 
 #include "gloffscreen.h"
 #include "constants.h"
+
+#define PGRAPH_GL_VERTEX_DATA_TEXTURE_UNIT NV2A_MAX_TEXTURES
+#define PGRAPH_GL_PRIM_DATA_TEXTURE_UNIT (NV2A_MAX_TEXTURES + 1)
+#define PGRAPH_GL_VERTEX_DATA_BINDING 0
+#define PGRAPH_GL_PRIM_DATA_BINDING 1
 
 typedef struct SurfaceBinding {
     QTAILQ_ENTRY(SurfaceBinding) entry;
@@ -91,10 +97,6 @@ typedef struct ShaderModuleCacheKey {
             GenVshGlslOptions glsl_opts;
         } vsh;
         struct {
-            GeomState state;
-            GenGeomGlslOptions glsl_opts;
-        } geom;
-        struct {
             PshState state;
             GenPshGlslOptions glsl_opts;
         } psh;
@@ -120,6 +122,7 @@ typedef struct ShaderBinding {
 
     GLuint gl_program;
     GLenum gl_primitive_mode;
+    GLint draw_params_loc;
 
     struct {
         PshUniformLocs psh;
@@ -127,22 +130,14 @@ typedef struct ShaderBinding {
     } uniform_locs;
 } ShaderBinding;
 
-typedef struct VertexKey {
-    size_t count;
-    size_t stride;
-    hwaddr addr;
-
-    GLboolean gl_normalize;
-    GLuint gl_type;
-} VertexKey;
-
-typedef struct VertexLruNode {
-    LruNode node;
-    VertexKey key;
-    bool initialized;
-
+/* Buffer that is appended to until full, then replaced */
+typedef struct StreamBuffer {
     GLuint gl_buffer;
-} VertexLruNode;
+    GLuint gl_texture;
+    uint8_t *mapping;
+    size_t size;
+    size_t offset;
+} StreamBuffer;
 
 typedef struct TextureKey {
     TextureShape state;
@@ -176,12 +171,14 @@ typedef struct PGRAPHGLState {
     GLenum gl_display_buffer_format;
     GLenum gl_display_buffer_type;
 
-    Lru element_cache;
-    VertexLruNode *element_cache_entries;
-    GLuint gl_inline_array_buffer;
+    StreamBuffer inline_vertex_stream;
+    StreamBuffer prim_record_stream;
+    StreamBuffer index_stream;
     GLuint gl_memory_buffer;
+    GLuint gl_memory_texture;
     GLuint gl_vertex_array;
-    GLuint gl_inline_buffer[NV2A_VERTEXSHADER_ATTRIBUTES];
+    PrimRewriteBuf prim_rewrite_buf;
+    uint32_t vertex_data_offset;
 
     QTAILQ_HEAD(, SurfaceBinding) surfaces;
     SurfaceBinding *color_binding, *zeta_binding;
@@ -236,6 +233,8 @@ typedef struct PGRAPHGLState {
     GLfloat supported_smooth_line_width_range[2];
 
     struct supported_extensions {
+        GLboolean buffer_storage;
+        GLboolean shader_storage_buffer_object;
         GLboolean texture_filter_anisotropic;
     } supported_extensions;
 } PGRAPHGLState;
@@ -244,6 +243,8 @@ extern GloContext *g_nv2a_context_render;
 extern GloContext *g_nv2a_context_display;
 
 unsigned int pgraph_gl_bind_inline_array(NV2AState *d);
+void pgraph_gl_bind_inline_buffer(NV2AState *d);
+void pgraph_gl_draw_prims(PGRAPHState *pg, PrimRewrite prims);
 void pgraph_gl_bind_shaders(PGRAPHState *pg);
 void pgraph_gl_bind_textures(NV2AState *d);
 void pgraph_gl_bind_vertex_attributes(NV2AState *d, unsigned int min_element, unsigned int max_element, bool inline_data, unsigned int inline_stride, unsigned int provoking_element);
@@ -296,8 +297,4 @@ void pgraph_gl_shader_write_cache_reload_list(PGRAPHState *pg);
 void pgraph_gl_set_surface_scale_factor(NV2AState *d, unsigned int scale);
 unsigned int pgraph_gl_get_surface_scale_factor(NV2AState *d);
 int pgraph_gl_get_framebuffer_surface(NV2AState *d);
-/**  Note: The caller must set up a clean GL context before invoking. */
-void pgraph_gl_determine_gpu_properties(void);
-GPUProperties *pgraph_gl_get_gpu_properties(void);
-
 #endif
