@@ -789,9 +789,6 @@ void MainMenuDisplayView::Draw()
                      "3840x2160\0",
                      "Select preferred startup window size")) {
     }
-    Toggle("Remember maximized window state",
-           &g_config.display.window.remember_maximized,
-           "Restore the maximized window state on startup");
     Toggle("Vertical refresh sync", &g_config.display.window.vsync,
            "Sync to screen vertical refresh to reduce tearing artifacts");
 

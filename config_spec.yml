@@ -254,9 +254,6 @@ display:
     last_height:
       type: integer
       default: 480
-    remember_maximized:
-      type: bool
-      default: false
     last_maximized:
       type: bool
       default: false

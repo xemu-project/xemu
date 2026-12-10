@@ -1101,7 +1101,8 @@ static void display_very_early_init(DisplayOptions *o)
         SDL_SetWindowPosition(m_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     }
 
-    if (g_config.display.window.remember_maximized &&
+    // "Last Used" remembers both the size and whether the window was maximized.
+    if (g_config.display.window.startup_size == CONFIG_DISPLAY_WINDOW_STARTUP_SIZE_LAST_USED &&
         g_config.display.window.last_maximized) {
         SDL_MaximizeWindow(m_window);
     }
