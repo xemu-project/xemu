@@ -920,6 +920,7 @@ static void create_pipeline(PGRAPHState *pg)
         assert(nv_logic_op < ARRAY_SIZE(pgraph_blend_logicop_vk_map));
         logic_op_enable = VK_TRUE;
         logic_op = pgraph_blend_logicop_vk_map[nv_logic_op];
+        color_blend_attachment.blendEnable = VK_FALSE;
     }
 
     VkPipelineColorBlendStateCreateInfo color_blending = {
