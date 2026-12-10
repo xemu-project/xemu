@@ -22,6 +22,6 @@ jobs:
   roswell:
     name: Roswell tests
     needs: build
-    uses: xemu-project/xemu-test/.github/workflows/test-roswell.yml@wheel-202612081900
+    uses: xemu-project/xemu-test/.github/workflows/test-roswell.yml@wheel-202612101736
     with:
       xemu_build_configuration: release
