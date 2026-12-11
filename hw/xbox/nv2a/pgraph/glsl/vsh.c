@@ -21,6 +21,7 @@
 
 #include "qemu/osdep.h"
 #include "hw/xbox/nv2a/pgraph/pgraph.h"
+#include "hw/xbox/nv2a/pgraph/prim_rewrite.h"
 #include "vsh.h"
 #include "vsh-ff.h"
 #include "vsh-prog.h"
@@ -137,9 +138,22 @@ void pgraph_glsl_set_vsh_state(PGRAPHState *pg, VshState *vsh)
 
     vsh->surface_scale_factor = pg->surface_scale_factor; // FIXME
 
-    vsh->compressed_attrs = pg->compressed_attrs;
-    vsh->uniform_attrs = pg->uniform_attrs;
-    vsh->swizzle_attrs = pg->swizzle_attrs;
+    /* FIXME: Missing support for 2-sided-poly mode */
+    vsh->primitive_mode = pgraph_prim_rewrite_get_output_mode(
+        (enum ShaderPrimitiveMode)pg->primitive_mode,
+        (enum ShaderPolygonMode)GET_MASK(
+            pgraph_reg_r(pg, NV_PGRAPH_SETUPRASTER),
+            NV_PGRAPH_SETUPRASTER_FRONTFACEMODE));
+
+    for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
+        vsh->attr_count[i] = pg->vertex_fetch.count[i];
+        if (vsh->attr_count[i]) {
+            vsh->attr_format[i] = pg->vertex_fetch.format[i];
+            vsh->attr_stride[i] = pg->vertex_fetch.stride[i];
+        } else {
+            vsh->uniform_attrs |= 1 << i;
+        }
+    }
 
     vsh->specular_enable = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CSV0_C),
                                     NV_PGRAPH_CSV0_C_SPECULAR_ENABLE);
@@ -182,16 +196,314 @@ void pgraph_glsl_set_vsh_state(PGRAPHState *pg, VshState *vsh)
     }
 }
 
+static void append_vertex_fetch(const VshState *state, GenVshGlslOptions opts,
+                                MString *out)
+{
+    if (opts.storage_buffers) {
+        mstring_append_fmt(
+            out,
+            "layout(binding = %d, std430) readonly buffer VertexData {\n"
+            "  uint vertexData[];\n"
+            "};\n"
+            "layout(binding = %d, std430) readonly buffer PrimData {\n"
+            "  uint primData[];\n"
+            "};\n"
+            "#define VERTEX_WORD(i) "
+            "vertexData[min(i, uint(vertexData.length()) - 1u)]\n"
+            "#define PRIM_WORD(i) "
+            "primData[min(i, uint(primData.length()) - 1u)]\n",
+            opts.vertex_data_binding, opts.prim_data_binding);
+    } else {
+        mstring_append(
+            out,
+            "uniform usamplerBuffer vertexData;\n"
+            "uniform usamplerBuffer primData;\n"
+            "#define VERTEX_WORD(i) texelFetch(vertexData, int(i)).x\n"
+            "#define PRIM_WORD(i) texelFetch(primData, int(i)).x\n");
+    }
+    mstring_append_fmt(out, "#define VERTEX_ID uint(%s)\n",
+                       opts.vulkan ? "gl_VertexIndex" : "gl_VertexID");
+
+    mstring_append(
+        out,
+        "\n"
+        "uint fetchWord(uint addr) {\n"
+        "  uint shift = (addr & 3u) * 8u;\n"
+        "  uint word = VERTEX_WORD(addr >> 2);\n"
+        "  if (shift != 0u) {\n"
+        "    word = (word >> shift) |\n"
+        "           (VERTEX_WORD((addr >> 2) + 1u) << (32u - shift));\n"
+        "  }\n"
+        "  return word;\n"
+        "}\n"
+        "\n"
+        "vec2 fetchShorts(uint addr) {\n"
+        "  int word = int(fetchWord(addr));\n"
+        "  return vec2(bitfieldExtract(word, 0, 16),\n"
+        "              bitfieldExtract(word, 16, 16));\n"
+        "}\n"
+        "\n");
+
+    int num_fetched = 0;
+    for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
+        int count = state->attr_count[i];
+        if (!count) {
+            continue;
+        }
+
+        mstring_append_fmt(
+            out,
+            "vec4 fetchAttr%d(uint vertex) {\n"
+            "  uint addr = drawParams[%d] + vertex * %du;\n"
+            "  vec4 v = vec4(0.0, 0.0, 0.0, 1.0);\n",
+            i, num_fetched++, state->attr_stride[i]);
+
+        switch (state->attr_format[i]) {
+        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_D3D:
+            mstring_append(
+                out, "  v = unpackUnorm4x8(fetchWord(addr)).bgra;\n");
+            break;
+        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_OGL:
+            mstring_append_fmt(
+                out, "  v.%.*s = unpackUnorm4x8(fetchWord(addr)).%.*s;\n",
+                count, "xyzw", count, "xyzw");
+            break;
+        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_S1:
+        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_S32K: {
+            bool normalized = state->attr_format[i] ==
+                              NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_S1;
+            mstring_append(out, "  vec4 s = vec4(0.0);\n"
+                                "  s.xy = fetchShorts(addr);\n");
+            if (count > 2) {
+                mstring_append(out, "  s.zw = fetchShorts(addr + 4u);\n");
+            }
+            mstring_append_fmt(out, "  v.%.*s = %s.%.*s;\n", count, "xyzw",
+                               normalized ? "max(s / 32767.0, -1.0)" : "s",
+                               count, "xyzw");
+            break;
+        }
+        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F:
+            for (int j = 0; j < count; j++) {
+                mstring_append_fmt(
+                    out, "  v.%c = uintBitsToFloat(fetchWord(addr + %du));\n",
+                    "xyzw"[j], j * 4);
+            }
+            break;
+        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_CMP:
+            mstring_append(
+                out, "  v = decompress_11_11_10(int(fetchWord(addr)));\n");
+            break;
+        default:
+            assert(!"Unknown vertex type");
+            break;
+        }
+
+        mstring_append(out, "  return v;\n"
+                            "}\n");
+    }
+
+    mstring_append(out, "\n");
+}
+
+static void append_main(const VshState *state, MString *out)
+{
+    bool flat = !state->smooth_shading;
+    bool lines = state->primitive_mode == PRIM_TYPE_LINES;
+    int num_fetched =
+        NV2A_VERTEXSHADER_ATTRIBUTES - __builtin_popcount(state->uniform_attrs);
+
+    mstring_append(
+        out,
+        // Kahan's algorithm for computing a*b - c*d using FMA for higher
+        // precision. See e.g.:
+        // Muller et al, "Handbook of Floating-Point Arithmetic", 2nd ed.
+        // or
+        // Claude-Pierre Jeannerod, Nicolas Louvet, and Jean-Michel Muller,
+        // Further analysis of Kahan's algorithm for the accurate
+        // computation of 2x2 determinants,
+        // Mathematics of Computation 82(284), October 2013.
+        "float kahan_det(float a, float b, float c, float d) {\n"
+        "  precise float cd = c*d;\n"
+        "  precise float err = fma(-c, d, cd);\n"
+        "  precise float res = fma(a, b, -cd) + err;\n"
+        "  return res;\n"
+        "}\n"
+        "\n"
+        "float calcSlope(vec4 p0, vec4 p1, vec4 p2) {\n"
+        "  mat2 m = mat2(p1.xy - p0.xy, p2.xy - p0.xy);\n");
+    if (state->z_perspective) {
+        mstring_append(
+            out,
+            "  precise vec2 b = vec2(p0.w - p1.w, p0.w - p2.w);\n"
+            "  b /= vec2(p1.w, p2.w) * p0.w;\n");
+    } else {
+        mstring_append(
+            out, "  precise vec2 b = vec2(p1.z - p0.z, p2.z - p0.z);\n");
+    }
+    mstring_append(
+        out,
+        // The following computes dzx and dzy same as
+        // vec2 dz = b * inverse(m);
+        "  float det = kahan_det(m[0].x, m[1].y, m[1].x, m[0].y);\n"
+        "  float dzx = kahan_det(b.x, m[1].y, b.y, m[0].y) / det;\n"
+        "  float dzy = kahan_det(b.y, m[0].x, b.x, m[1].x) / det;\n"
+        "  float dz = max(abs(dzx), abs(dzy));\n"
+        "  return (isnan(dz) || isinf(dz)) ? 0.0 : dz;\n"
+        "}\n"
+        "\n");
+
+    /*
+     * Flat outputs are taken from the first vertex of each primitive, which is
+     * always a lead index, so only lead indices need to know about the rest of
+     * the primitive. They run the vertices they depend on first, then their
+     * own.
+     */
+    enum { PLANE0, PLANE1, PLANE2, PROVOKING, OTHER_END, SELF, NUM_DEPS };
+
+    mstring_append_fmt(
+        out,
+        "void main() {\n"
+        "  uint self = VERTEX_ID;\n"
+        "  uint dep[%d];\n"
+        "  vec4 pos[%d];\n"
+        "  bool plane = false;\n"
+        "  if (self >= drawParams[%d]) {\n"
+        "    uint record = (self - drawParams[%d] + drawParams[%d]) * %du;\n"
+        "    self = PRIM_WORD(record);\n"
+        "    for (int i = 0; i < %d; i++) {\n"
+        "      dep[i] = self;\n"
+        "    }\n"
+        "    uint plane0 = PRIM_WORD(record + %du);\n"
+        "    plane = plane0 != 0x%Xu;\n"
+        "    if (plane) {\n"
+        "      dep[%d] = plane0;\n"
+        "      dep[%d] = PRIM_WORD(record + %du);\n"
+        "      dep[%d] = PRIM_WORD(record + %du);\n"
+        "    }\n",
+        NUM_DEPS, NUM_DEPS, num_fetched, num_fetched, num_fetched + 1,
+        PRIM_RECORD_WORDS, NUM_DEPS, PRIM_RECORD_PLANE, PRIM_RECORD_NO_PLANE,
+        PLANE0, PLANE1, PRIM_RECORD_PLANE + 1, PLANE2, PRIM_RECORD_PLANE + 2);
+    if (flat) {
+        mstring_append_fmt(out, "    dep[%d] = PRIM_WORD(record + %du);\n",
+                           PROVOKING, PRIM_RECORD_PROVOKING);
+    }
+    if (lines) {
+        mstring_append_fmt(out, "    dep[%d] = PRIM_WORD(record + 1u);\n",
+                           OTHER_END);
+    }
+    mstring_append_fmt(
+        out,
+        "  } else {\n"
+        "    for (int i = 0; i < %d; i++) {\n"
+        "      dep[i] = self;\n"
+        "    }\n"
+        "  }\n"
+        "  vec4 flatD0, flatD1, flatB0, flatB1;\n"
+        "  for (int i = 0; i < %d; i++) {\n"
+        "    if (i < %d && dep[i] == self) {\n"
+        "      continue;\n"
+        "    }\n"
+        "    runVertex(dep[i], i == %d || i == %d);\n"
+        "    pos[i] = screenPos;\n"
+        "    if (i == %d) {\n"
+        "      flatD0 = vtxD0;\n"
+        "      flatD1 = vtxD1;\n"
+        "      flatB0 = vtxB0;\n"
+        "      flatB1 = vtxB1;\n"
+        "    }\n"
+        "  }\n"
+        "  for (int i = 0; i < %d; i++) {\n"
+        "    if (dep[i] == self) {\n"
+        "      pos[i] = screenPos;\n"
+        "    }\n"
+        "  }\n"
+        "  if (dep[%d] != self) {\n"
+        "    vtxD0 = flatD0;\n"
+        "    vtxD1 = flatD1;\n"
+        "    vtxB0 = flatB0;\n"
+        "    vtxB1 = flatB1;\n"
+        "  }\n"
+        "  triMZ = plane ? calcSlope(pos[%d], pos[%d], pos[%d]) : 0.0;\n",
+        NUM_DEPS, NUM_DEPS, SELF, PROVOKING, SELF, PROVOKING, SELF, PROVOKING,
+        PLANE0, PLANE1, PLANE2);
+
+    switch (state->primitive_mode) {
+    case PRIM_TYPE_TRIANGLES:
+        mstring_append_fmt(out,
+                           "  vtxPos0 = pos[%d];\n"
+                           "  vtxPos1 = pos[%d];\n"
+                           "  vtxPos2 = pos[%d];\n",
+                           PLANE0, PLANE1, PLANE2);
+        break;
+    case PRIM_TYPE_LINES:
+        // Calculate a third vertex by rotating 90 degrees so that triangle
+        // interpolation in fragment shader can be used as is for lines.
+        mstring_append_fmt(
+            out,
+            "  vec2 delta = pos[%d].xy - screenPos.xy;\n"
+            "  vtxPos0 = screenPos;\n"
+            "  vtxPos1 = pos[%d];\n"
+            "  vtxPos2 = vec4(vec2(-delta.y, delta.x) + screenPos.xy,\n"
+            "                 screenPos.zw);\n",
+            OTHER_END, OTHER_END);
+        break;
+    case PRIM_TYPE_POINTS:
+        mstring_append(out, "  vtxPos0 = screenPos;\n"
+                            "  vtxPos1 = screenPos;\n"
+                            "  vtxPos2 = screenPos;\n");
+        break;
+    default:
+        assert(!"Invalid primitive mode");
+        break;
+    }
+
+    mstring_append(out, "}\n");
+}
+
+static int get_draw_params_size(const VshState *state)
+{
+    return NV2A_VERTEXSHADER_ATTRIBUTES + 2 -
+           __builtin_popcount(state->uniform_attrs);
+}
+
+int pgraph_glsl_get_vsh_draw_params(PGRAPHState *pg, const VshState *state,
+                                    uint32_t vertex_data_offset,
+                                    uint32_t lead_index, uint32_t record_index,
+                                    VshDrawParams params)
+{
+    int n = 0;
+
+    for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
+        if (state->attr_count[i]) {
+            params[n++] = vertex_data_offset + pg->vertex_fetch.offset[i];
+        }
+    }
+    params[n++] = lead_index;
+    params[n++] = record_index;
+
+    return n;
+}
+
+bool pgraph_glsl_vsh_pushes_inline_values(const VshState *state,
+                                          GenVshGlslOptions opts)
+{
+    int num_uniform_attrs = __builtin_popcount(state->uniform_attrs);
+    int size = num_uniform_attrs * 4 * sizeof(float) +
+               get_draw_params_size(state) * sizeof(uint32_t);
+
+    return num_uniform_attrs && size <= opts.max_push_constants_size;
+}
+
 MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
 {
+    bool push_inline_values = pgraph_glsl_vsh_pushes_inline_values(state, opts);
     MString *uniforms = mstring_new();
     const char *u = opts.vulkan ? "" : "uniform ";
     for (int i = 0; i < ARRAY_SIZE(VshUniformInfo); i++) {
         const UniformInfo *info = &VshUniformInfo[i];
         const char *type_str = uniform_element_type_to_str[info->type];
         if (i == VshUniform_inlineValue &&
-            (!state->uniform_attrs ||
-             opts.use_push_constants_for_uniform_attrs)) {
+            (!state->uniform_attrs || push_inline_values)) {
             continue;
         }
         if (info->count == 1) {
@@ -213,17 +525,12 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
         "\n"
         "#define FLOAT_MAX uintBitsToFloat(0x7F7FFFFFu)\n"
         "\n"
-        "vec4 oPos = vec4(0.0,0.0,0.0,1.0);\n"
-        "vec4 oD0 = vec4(0.0,0.0,0.0,1.0);\n"
-        "vec4 oD1 = vec4(0.0,0.0,0.0,1.0);\n"
-        "vec4 oB0 = vec4(0.0,0.0,0.0,1.0);\n"
-        "vec4 oB1 = vec4(0.0,0.0,0.0,1.0);\n"
-        "vec4 oPts = vec4(0.0,0.0,0.0,1.0);\n"
-        "vec4 oFog = vec4(0.0,0.0,0.0,1.0);\n"
-        "vec4 oT0 = vec4(0.0,0.0,0.0,1.0);\n"
-        "vec4 oT1 = vec4(0.0,0.0,0.0,1.0);\n"
-        "vec4 oT2 = vec4(0.0,0.0,0.0,1.0);\n"
-        "vec4 oT3 = vec4(0.0,0.0,0.0,1.0);\n"
+        "vec4 oPos, oD0, oD1, oB0, oB1, oPts, oFog, oT0, oT1, oT2, oT3;\n"
+        "vec4 v0, v1, v2, v3, v4, v5, v6, v7;\n"
+        "vec4 v8, v9, v10, v11, v12, v13, v14, v15;\n"
+        "\n"
+        /* Screen space position of the vertex last run */
+        "vec4 screenPos;\n"
         "\n"
         "vec4 decompress_11_11_10(int cmp) {\n"
         "    float x = float(bitfieldExtract(cmp, 0,  11)) / 1023.0;\n"
@@ -257,69 +564,27 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
         "}\n");
 
     pgraph_glsl_get_vtx_header(header, opts.vulkan, state->smooth_shading,
-                               false, opts.prefix_outputs, false);
-
-    if (opts.prefix_outputs) {
-        mstring_append(header,
-                       "#define vtxD0 v_vtxD0\n"
-                       "#define vtxD1 v_vtxD1\n"
-                       "#define vtxB0 v_vtxB0\n"
-                       "#define vtxB1 v_vtxB1\n"
-                       "#define vtxFog v_vtxFog\n"
-                       "#define vtxT0 v_vtxT0\n"
-                       "#define vtxT1 v_vtxT1\n"
-                       "#define vtxT2 v_vtxT2\n"
-                       "#define vtxT3 v_vtxT3\n"
-                       "#define vtxPos0 v_vtxPos0\n"
-                       "#define vtxPos1 v_vtxPos1\n"
-                       "#define vtxPos2 v_vtxPos2\n"
-                       "#define triMZ v_triMZ\n"
-                       );
-    }
+                               false);
     mstring_append(header, "\n");
+
+    append_vertex_fetch(state, opts, header);
+
+    MString *body = mstring_from_str(
+        /* With `full` unset only screenPos is required */
+        "void runVertex(uint vertex, bool full) {\n"
+        "  oPos = oD0 = oD1 = oB0 = oB1 = vec4(0.0, 0.0, 0.0, 1.0);\n"
+        "  oPts = oFog = oT0 = oT1 = oT2 = oT3 = vec4(0.0, 0.0, 0.0, 1.0);\n");
 
     int num_uniform_attrs = 0;
 
     for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
-        bool is_uniform = state->uniform_attrs & (1 << i);
-        bool is_swizzled = state->swizzle_attrs & (1 << i);
-        bool is_compressed = state->compressed_attrs & (1 << i);
-
-        assert(!(is_uniform && is_compressed));
-        assert(!(is_uniform && is_swizzled));
-
-        if (is_uniform) {
-            mstring_append_fmt(header, "vec4 v%d = inlineValue[%d];\n", i,
+        if (state->uniform_attrs & (1 << i)) {
+            mstring_append_fmt(body, "  v%d = inlineValue[%d];\n", i,
                                num_uniform_attrs);
             num_uniform_attrs += 1;
         } else {
-            if (state->compressed_attrs & (1 << i)) {
-                mstring_append_fmt(header,
-                                   "layout(location = %d) in int v%d_cmp;\n", i, i);
-            } else if (state->swizzle_attrs & (1 << i)) {
-                mstring_append_fmt(header, "layout(location = %d) in vec4 v%d_sw;\n",
-                                   i, i);
-            } else {
-                mstring_append_fmt(header, "layout(location = %d) in vec4 v%d;\n",
-                                   i, i);
-            }
+            mstring_append_fmt(body, "  v%d = fetchAttr%d(vertex);\n", i, i);
         }
-    }
-
-    mstring_append(header, "\n");
-
-    MString *body = mstring_from_str("void main() {\n");
-
-    for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
-        if (state->compressed_attrs & (1 << i)) {
-            mstring_append_fmt(
-                body, "vec4 v%d = decompress_11_11_10(v%d_cmp);\n", i, i);
-        }
-
-        if (state->swizzle_attrs & (1 << i)) {
-            mstring_append_fmt(body, "vec4 v%d = v%d_sw.bgra;\n", i, i);
-        }
-
     }
 
     if (state->is_fixed_function) {
@@ -329,6 +594,9 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
         pgraph_glsl_gen_vsh_prog(
             VSH_VERSION_XVS, (uint32_t *)state->programmable.program_data,
             state->programmable.program_length, header, body);
+        mstring_append(body, "  if (!full) {\n"
+                             "    return;\n"
+                             "  }\n");
         if (!state->point_params_enable) {
             mstring_append_fmt(body, "  oPts.x = %f * %d;\n",
                                state->point_size <= 0.f ? 1.f :
@@ -430,10 +698,6 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
                    "  vtxT1 = oT1;\n"
                    "  vtxT2 = oT2;\n"
                    "  vtxT3 = oT3;\n"
-                   "  vtxPos0 = vtxPos;\n"
-                   "  vtxPos1 = vtxPos;\n"
-                   "  vtxPos2 = vtxPos;\n"
-                   "  triMZ = 0.0;\n"
                    "  gl_PointSize = oPts.x;\n"
     );
 
@@ -466,22 +730,27 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
         );
     }
 
-    mstring_append(body, "}\n");
+    mstring_append(body, "}\n\n");
+
+    append_main(state, body);
 
     /* Return combined header + source */
-    MString *output =
-        mstring_from_fmt("#version %d\n\n", opts.vulkan ? 450 : 400);
+    MString *output = mstring_from_fmt(
+        "#version %d\n\n",
+        opts.vulkan ? 450 : (opts.storage_buffers ? 430 : 400));
 
     if (opts.vulkan) {
         // FIXME: Optimize uniforms
-        if (num_uniform_attrs > 0 &&
-            opts.use_push_constants_for_uniform_attrs) {
-            mstring_append_fmt(output,
-                               "layout(push_constant) uniform PushConstants {\n"
-                               "    vec4 inlineValue[%d];\n"
-                               "};\n\n",
+        mstring_append(output,
+                       "layout(push_constant) uniform PushConstants {\n");
+        if (push_inline_values) {
+            mstring_append_fmt(output, "    vec4 inlineValue[%d];\n",
                                num_uniform_attrs);
         }
+        mstring_append_fmt(output,
+                           "    uint drawParams[%d];\n"
+                           "};\n\n",
+                           get_draw_params_size(state));
         mstring_append_fmt(
             output,
             "layout(binding = %d, std140) uniform VshUniforms {\n"
@@ -489,6 +758,8 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
             "};\n\n",
             opts.ubo_binding, mstring_get_str(uniforms));
     } else {
+        mstring_append_fmt(output, "uniform uint drawParams[%d];\n",
+                           get_draw_params_size(state));
         mstring_append(
             output, mstring_get_str(uniforms));
     }

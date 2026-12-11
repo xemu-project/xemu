@@ -111,7 +111,7 @@ class LibInstaller:
 		print(f'[*] Fetching {pkg_name}')
 		pkg_filename, pkg_url = self.get_latest_pkg_filename_url(pkg_name)
 		pkg_version = pkg_filename[re.search(r'-\d', pkg_filename).span()[0]+1:]
-		pkg_version = pkg_version[:pkg_version.find('.'+self._darwin_target)]
+		pkg_version = pkg_version.rsplit('.', 3)[0] # Drop .<target>.<arch>.tbz2
 		dst_pkg_filename = os.path.join(self._pkgs_path, pkg_filename)
 		print(f'    [*] Found package {pkg_filename}')
 		self.download_file(pkg_filename, pkg_url, dst_pkg_filename)
@@ -194,7 +194,8 @@ def main():
 		'libepoxy',
 		'libpcap',
 		'libslirp',
-		'libusb'])
+		'libusb',
+		'vulkan-headers'])
 
 if __name__ == '__main__':
 	main()

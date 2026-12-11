@@ -2454,12 +2454,6 @@ DEF_METHOD_INC(NV097, SET_VERTEX_DATA_ARRAY_FORMAT)
         assert(!"Unknown vertex type");
         break;
     }
-
-    if (attr->format == NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_CMP) {
-        pg->compressed_attrs |= (1 << slot);
-    } else {
-        pg->compressed_attrs &= ~(1 << slot);
-    }
 }
 
 DEF_METHOD_INC(NV097, SET_VERTEX_DATA_ARRAY_OFFSET)

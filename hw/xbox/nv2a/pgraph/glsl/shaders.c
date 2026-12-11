@@ -18,6 +18,7 @@
  */
 
 #include "hw/xbox/nv2a/pgraph/pgraph.h"
+#include "hw/xbox/nv2a/pgraph/prim_rewrite.h"
 #include "shaders.h"
 
 ShaderState pgraph_glsl_get_shader_state(PGRAPHState *pg)
@@ -30,7 +31,6 @@ ShaderState pgraph_glsl_get_shader_state(PGRAPHState *pg)
     memset(&state, 0, sizeof(ShaderState));
 
     pgraph_glsl_set_vsh_state(pg, &state.vsh);
-    pgraph_glsl_set_geom_state(pg, &state.geom);
     pgraph_glsl_set_psh_state(pg, &state.psh);
 
     return state;
@@ -69,10 +69,22 @@ bool pgraph_glsl_check_shader_state_dirty(PGRAPHState *pg,
         }
     }
 
-    if (pg->uniform_attrs != state->vsh.uniform_attrs ||
-        pg->swizzle_attrs != state->vsh.swizzle_attrs ||
-        pg->compressed_attrs != state->vsh.compressed_attrs ||
-        pg->primitive_mode != state->geom.primitive_mode ||
+    for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
+        if (pg->vertex_fetch.count[i] != state->vsh.attr_count[i] ||
+            (pg->vertex_fetch.count[i] &&
+             (pg->vertex_fetch.format[i] != state->vsh.attr_format[i] ||
+              pg->vertex_fetch.stride[i] != state->vsh.attr_stride[i]))) {
+            return true;
+        }
+    }
+
+    enum ShaderPrimitiveMode output_mode = pgraph_prim_rewrite_get_output_mode(
+        (enum ShaderPrimitiveMode)pg->primitive_mode,
+        (enum ShaderPolygonMode)GET_MASK(
+            pgraph_reg_r(pg, NV_PGRAPH_SETUPRASTER),
+            NV_PGRAPH_SETUPRASTER_FRONTFACEMODE));
+
+    if (output_mode != state->vsh.primitive_mode ||
         pg->surface_scale_factor != state->vsh.surface_scale_factor ||
         pg->surface_shape.zeta_format != state->psh.surface_zeta_format) {
         return true;
