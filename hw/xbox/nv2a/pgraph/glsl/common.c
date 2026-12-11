@@ -26,7 +26,7 @@ const char *uniform_element_type_to_str[] = {
 };
 
 MString *pgraph_glsl_get_vtx_header(MString *out, bool location, bool smooth,
-                                    bool in, bool prefix, bool array)
+                                    bool in)
 {
     const char *smooth_s = "";
     const char *flat_s = "flat ";
@@ -34,8 +34,6 @@ MString *pgraph_glsl_get_vtx_header(MString *out, bool location, bool smooth,
     const char *in_out_s = in ? "in" : "out";
     const char *float_s = "float";
     const char *vec4_s = "vec4";
-    const char *prefix_s = prefix ? "v_" : "";
-    const char *suffix_s = array ? "[]" : "";
     const struct {
         const char *qualifier, *type, *name;
     } attr[] = {
@@ -58,9 +56,8 @@ MString *pgraph_glsl_get_vtx_header(MString *out, bool location, bool smooth,
         if (location) {
             mstring_append_fmt(out, "layout(location = %d) ", i);
         }
-        mstring_append_fmt(out, "%s%s %s %s%s%s;\n", attr[i].qualifier,
-                           in_out_s, attr[i].type, prefix_s, attr[i].name,
-                           suffix_s);
+        mstring_append_fmt(out, "%s%s %s %s;\n", attr[i].qualifier, in_out_s,
+                           attr[i].type, attr[i].name);
     }
 
     return out;

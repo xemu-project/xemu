@@ -589,13 +589,10 @@ static bool create_logical_device(PGRAPHState *pg, Error **errp)
             .required = req, \
         }
         F(depthClamp, true),
-        F(fillModeNonSolid, true),
-        F(geometryShader, true),
         F(logicOp, true),
         F(occlusionQueryPrecise, true),
         F(samplerAnisotropy, false),
         F(shaderClipDistance, true),
-        F(shaderTessellationAndGeometryPointSize, true),
         F(wideLines, false),
         #undef F
         // clang-format on

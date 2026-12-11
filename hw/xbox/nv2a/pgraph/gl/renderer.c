@@ -32,13 +32,6 @@ static void early_context_init(void)
     g_nv2a_context_render = glo_context_create();
     g_nv2a_context_display = glo_context_create();
 
-    // Note: Due to use of shared contexts, this must happen after some other
-    // context is created so the temporary context will not become the thread
-    // context. After destroying the context, some a durable context should be
-    // selected.
-    GloContext *context = glo_context_create();
-    pgraph_gl_determine_gpu_properties();
-    glo_context_destroy(context);
     glo_set_current(g_nv2a_context_display);
 }
 
@@ -64,6 +57,19 @@ static void pgraph_gl_init(NV2AState *d, Error **errp)
     glGetFloatv(GL_SMOOTH_LINE_WIDTH_RANGE, r->supported_smooth_line_width_range);
     glGetFloatv(GL_ALIASED_LINE_WIDTH_RANGE, r->supported_aliased_line_width_range);
 
+    r->supported_extensions.buffer_storage =
+        glo_check_extension("GL_ARB_buffer_storage");
+    r->supported_extensions.shader_storage_buffer_object =
+        glo_check_extension("GL_ARB_shader_storage_buffer_object");
+    r->supported_extensions.texture_filter_anisotropic =
+        glo_check_extension("GL_EXT_texture_filter_anisotropic");
+
+    const char *gl_vendor = (const char *)glGetString(GL_VENDOR);
+    const char *gl_version = (const char *)glGetString(GL_VERSION);
+    r->draw_barrier_needed =
+        r->supported_extensions.shader_storage_buffer_object &&
+        strstr(gl_vendor, "Intel") && strstr(gl_version, "Mesa");
+
     pgraph_gl_init_surfaces(pg);
     pgraph_gl_init_reports(d);
     pgraph_gl_init_textures(d);
@@ -72,12 +78,6 @@ static void pgraph_gl_init(NV2AState *d, Error **errp)
     pgraph_gl_init_display(d);
 
     pgraph_gl_update_entire_memory_buffer(d);
-
-    pg->uniform_attrs = 0;
-    pg->swizzle_attrs = 0;
-
-    r->supported_extensions.texture_filter_anisotropic =
-        glo_check_extension("GL_EXT_texture_filter_anisotropic");
 }
 
 static void pgraph_gl_finalize(NV2AState *d)
@@ -207,7 +207,6 @@ static PGRAPHRenderer pgraph_gl_renderer = {
         .set_surface_scale_factor = pgraph_gl_set_surface_scale_factor,
         .get_surface_scale_factor = pgraph_gl_get_surface_scale_factor,
         .get_framebuffer_surface = pgraph_gl_get_framebuffer_surface,
-        .get_gpu_properties = pgraph_gl_get_gpu_properties,
     }
 };
 
