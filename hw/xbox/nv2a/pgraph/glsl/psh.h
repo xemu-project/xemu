@@ -42,6 +42,12 @@ enum PshTexEncoding {
     TEX_ENCODING_YB16YA16,
 };
 
+enum PshColorSpaceConvert {
+    COLOR_SPACE_CONVERT_NONE = 0,
+    COLOR_SPACE_CONVERT_CRYCB_TO_RGB = 1,
+    COLOR_SPACE_CONVERT_FULL_RANGE_CRYCB_TO_RGB = 2,
+};
+
 typedef struct PshState {
     uint32_t combiner_control;
     uint32_t shader_stage_program;
@@ -72,6 +78,7 @@ typedef struct PshState {
 
     bool alpha_test;
     enum PshAlphaFunc alpha_func;
+    enum PshColorSpaceConvert color_space_convert;
 
     bool window_clip_exclusive;
 

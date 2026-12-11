@@ -97,6 +97,8 @@ void pgraph_glsl_set_psh_state(PGRAPHState *pg, PshState *state)
                         NV_PGRAPH_CONTROL_0_ALPHATESTENABLE;
     state->alpha_func = (enum PshAlphaFunc)GET_MASK(
         pgraph_reg_r(pg, NV_PGRAPH_CONTROL_0), NV_PGRAPH_CONTROL_0_ALPHAFUNC);
+    state->color_space_convert = (enum PshColorSpaceConvert)GET_MASK(
+        pgraph_reg_r(pg, NV_PGRAPH_CONTROL_0), NV_PGRAPH_CONTROL_0_CSCONVERT);
 
     state->point_sprite = point_sprite_mode_enabled(pg);
 
@@ -1509,6 +1511,43 @@ static MString* psh_convert(struct PixelShader *ps)
         ps->cur_stage = 8;
         mstring_append(ps->code, "// Final Combiner\n");
         add_final_stage_code(ps, ps->final_input);
+    }
+
+    switch (ps->state->color_space_convert) {
+    case COLOR_SPACE_CONVERT_NONE:
+        break;
+    case COLOR_SPACE_CONVERT_CRYCB_TO_RGB:
+        mstring_append(
+            ps->code,
+            "// Color Space Convert (Studio-swing BT.601 YCbCr -> RGB)\n"
+            "{\n"
+            "  vec3 csc_ycbcr = clamp(fragColor.rgb, 0.0, 1.0);\n"
+            "  float csc_y = 1.16438356 * (csc_ycbcr.r - 16.0 / 255.0);\n"
+            "  float csc_cb = csc_ycbcr.g - 128.0 / 255.0;\n"
+            "  float csc_cr = csc_ycbcr.b - 128.0 / 255.0;\n"
+            "  fragColor.rgb = clamp(vec3(\n"
+            "      csc_y + 1.59602678 * csc_cr,\n"
+            "      csc_y - 0.39176229 * csc_cb - 0.81296765 * csc_cr,\n"
+            "      csc_y + 2.01723214 * csc_cb), 0.0, 1.0);\n"
+            "}\n");
+        break;
+    case COLOR_SPACE_CONVERT_FULL_RANGE_CRYCB_TO_RGB:
+        mstring_append(
+            ps->code,
+            "// Color Space Convert (Full-range BT.601 YCbCr -> RGB)\n"
+            "{\n"
+            "  vec3 csc_ycbcr = clamp(fragColor.rgb, 0.0, 1.0);\n"
+            "  float csc_y = csc_ycbcr.r;\n"
+            "  float csc_cb = csc_ycbcr.g - 128.0 / 255.0;\n"
+            "  float csc_cr = csc_ycbcr.b - 128.0 / 255.0;\n"
+            "  fragColor.rgb = clamp(vec3(\n"
+            "      csc_y + 1.402 * csc_cr,\n"
+            "      csc_y - 0.344136 * csc_cb - 0.714136 * csc_cr,\n"
+            "      csc_y + 1.772 * csc_cb), 0.0, 1.0);\n"
+            "}\n");
+        break;
+    default:
+        break;
     }
 
     if (ps->state->alpha_test && ps->state->alpha_func != ALPHA_FUNC_ALWAYS) {
