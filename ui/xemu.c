@@ -532,6 +532,8 @@ static void handle_windowevent(SDL_Event *ev)
             if (!gui_fullscreen) {
                 g_config.display.window.last_width = ev->window.data1;
                 g_config.display.window.last_height = ev->window.data2;
+                g_config.display.window.last_maximized =
+                    (SDL_GetWindowFlags(scon->real_window) & SDL_WINDOW_MAXIMIZED) != 0;
             }
 
 #ifdef _WIN32
@@ -548,6 +550,11 @@ static void handle_windowevent(SDL_Event *ev)
             }
 #endif
         }
+        break;
+    case SDL_EVENT_WINDOW_MAXIMIZED:
+    case SDL_EVENT_WINDOW_RESTORED:
+        g_config.display.window.last_maximized =
+            (SDL_GetWindowFlags(scon->real_window) & SDL_WINDOW_MAXIMIZED) != 0;
         break;
 #ifdef _WIN32
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
@@ -1092,6 +1099,12 @@ static void display_very_early_init(DisplayOptions *o)
     if (disp_mode && (disp_mode->w < window_width || disp_mode->h < window_height)) {
         SDL_SetWindowSize(m_window, min_window_width, min_window_height);
         SDL_SetWindowPosition(m_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    }
+
+    // "Last Used" remembers both the size and whether the window was maximized.
+    if (g_config.display.window.startup_size == CONFIG_DISPLAY_WINDOW_STARTUP_SIZE_LAST_USED &&
+        g_config.display.window.last_maximized) {
+        SDL_MaximizeWindow(m_window);
     }
 
     m_context = SDL_GL_CreateContext(m_window);

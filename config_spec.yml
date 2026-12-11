@@ -254,6 +254,9 @@ display:
     last_height:
       type: integer
       default: 480
+    last_maximized:
+      type: bool
+      default: false
     vsync:
       type: bool
       default: true
