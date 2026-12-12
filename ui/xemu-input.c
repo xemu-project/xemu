@@ -46,8 +46,49 @@
     do { } while (0)
 #endif
 
-#define XEMU_INPUT_MIN_INPUT_UPDATE_INTERVAL_US  2500
+/*
+ * FORK TEST: stock xemu uses 2500 here (400 Hz cap on input refreshes).
+ * 0 disables the throttle. Set back to 2500 and rebuild to compare.
+ */
+#define XEMU_INPUT_MIN_INPUT_UPDATE_INTERVAL_US  0
 #define XEMU_INPUT_MIN_RUMBLE_UPDATE_INTERVAL_US 2500
+
+/*
+ * FORK TEST: set to 0 to stop the once-per-second stats line on stderr.
+ * Counters cover bound controllers only. Every update happens under the
+ * main loop lock (BQL), so plain integers are fine.
+ */
+#define XEMU_INPUT_STATS 1
+
+static bool in_loop_update;
+static struct {
+    int64_t window_start_us;
+    uint64_t loop_iters;  /* main loop calls to xemu_input_update_controllers */
+    uint64_t guest_polls; /* update_controller calls from the guest path      */
+    uint64_t throttled;   /* calls skipped by the min-interval throttle       */
+    uint64_t refreshed;   /* calls that re-read SDL/keyboard state            */
+    uint64_t changed;     /* refreshes where buttons/axes differed            */
+} stats;
+
+static void input_stats_report(int64_t now)
+{
+    if (stats.window_start_us == 0) {
+        stats.window_start_us = now;
+        return;
+    }
+    int64_t dt = now - stats.window_start_us;
+    if (dt < 1000000) {
+        return;
+    }
+    double k = 1e6 / (double)dt;
+    fprintf(stderr,
+            "[input-stats] per sec: loop_iters=%.0f guest_polls=%.0f "
+            "throttled=%.0f refreshed=%.0f changed=%.0f\n",
+            stats.loop_iters * k, stats.guest_polls * k, stats.throttled * k,
+            stats.refreshed * k, stats.changed * k);
+    memset(&stats, 0, sizeof(stats));
+    stats.window_start_us = now;
+}
 
 #if 0
 static void xemu_input_print_controller_state(ControllerState *state)
@@ -507,15 +548,36 @@ void xemu_input_process_sdl_events(const SDL_Event *event)
 void xemu_input_update_controller(ControllerState *state)
 {
     int64_t now = qemu_clock_get_us(QEMU_CLOCK_REALTIME);
+    bool count = state->bound >= 0;
+
+    if (count && !in_loop_update) {
+        stats.guest_polls++;
+    }
+
     if (ABS(now - state->last_input_updated_ts) <
         XEMU_INPUT_MIN_INPUT_UPDATE_INTERVAL_US) {
+        if (count) {
+            stats.throttled++;
+        }
         return;
     }
+
+    typeof(state->buttons) old_buttons = state->buttons;
+    typeof(state->axis) old_axis;
+    memcpy(old_axis, state->axis, sizeof(old_axis));
 
     if (state->type == INPUT_DEVICE_SDL_KEYBOARD) {
         xemu_input_update_sdl_kbd_controller_state(state);
     } else if (state->type == INPUT_DEVICE_SDL_GAMEPAD) {
         xemu_input_update_sdl_controller_state(state);
+    }
+
+    if (count) {
+        stats.refreshed++;
+        if (old_buttons != state->buttons ||
+            memcmp(old_axis, state->axis, sizeof(old_axis)) != 0) {
+            stats.changed++;
+        }
     }
 
     state->last_input_updated_ts = qemu_clock_get_us(QEMU_CLOCK_REALTIME);
@@ -524,11 +586,18 @@ void xemu_input_update_controller(ControllerState *state)
 void xemu_input_update_controllers(void)
 {
     ControllerState *iter;
+    in_loop_update = true;
     QTAILQ_FOREACH(iter, &available_controllers, entry) {
         xemu_input_update_controller(iter);
     }
+    in_loop_update = false;
     QTAILQ_FOREACH(iter, &available_controllers, entry) {
         xemu_input_update_rumble(iter);
+    }
+
+    stats.loop_iters++;
+    if (XEMU_INPUT_STATS) {
+        input_stats_report(qemu_clock_get_us(QEMU_CLOCK_REALTIME));
     }
 }
 
