@@ -33,6 +33,12 @@
 #define GAMEPAD_IN_ENDPOINT_ID 0x02
 #define GAMEPAD_OUT_ENDPOINT_ID 0x02
 
+/*
+ * FORK TEST: endpoint polling interval in USB frames (1 frame = 1 ms at full
+ * speed). Stock xemu uses 4 (250 Hz). Set back to 4 and rebuild to compare.
+ */
+#define XID_GAMEPAD_BINTERVAL 1
+
 #define USB_XID(obj) \
     OBJECT_CHECK(USBXIDGamepadState, (obj), TYPE_USB_XID_GAMEPAD)
 #define USB_XID_S(obj) \
@@ -50,13 +56,13 @@ static const USBDescIface desc_iface_xbox_gamepad = {
                 .bEndpointAddress = USB_DIR_IN | GAMEPAD_IN_ENDPOINT_ID,
                 .bmAttributes = USB_ENDPOINT_XFER_INT,
                 .wMaxPacketSize = 0x20,
-                .bInterval = 4,
+                .bInterval = XID_GAMEPAD_BINTERVAL,
             },
             {
                 .bEndpointAddress = USB_DIR_OUT | GAMEPAD_OUT_ENDPOINT_ID,
                 .bmAttributes = USB_ENDPOINT_XFER_INT,
                 .wMaxPacketSize = 0x20,
-                .bInterval = 4,
+                .bInterval = XID_GAMEPAD_BINTERVAL,
             },
         },
 };
