@@ -1425,6 +1425,15 @@ int main(int argc, char **argv)
 
     struct xemu_console *scon = &scon_list[0];
     while (!qatomic_read(&qemu_exiting)) {
+        if (qatomic_read(&nv2a_renderer_init_failed)) {
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
+                "Unable to initialize renderer",
+                "OpenGL and Vulkan both failed to start, so xemu cannot "
+                "continue. Check that your GPU drivers are up to date, "
+                "then try again.",
+                m_window);
+            exit(1);
+        }
         poll_events(scon);
         gl_render_frame(scon);
     }

@@ -459,6 +459,10 @@ void *pfifo_thread(void *arg)
 
     pgraph_init_thread(d);
 
+    if (qatomic_read(&nv2a_renderer_init_failed)) {
+        return NULL;
+    }
+
     rcu_register_thread();
 
     qemu_mutex_lock(&d->pfifo.lock);
