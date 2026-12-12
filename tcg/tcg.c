@@ -2664,6 +2664,7 @@ bool tcg_op_supported(TCGOpcode op, TCGType type, unsigned flags)
     case INDEX_op_sqrt_f64:
     case INDEX_op_sub_f32:
     case INDEX_op_sub_f64:
+    case INDEX_op_fp_arith_s:
         return TCG_TARGET_HAS_fpu;
 
     default:
