@@ -24,6 +24,7 @@
 #include "hw/xbox/nv2a/pgraph/swizzle.h"
 #include "hw/xbox/nv2a/pgraph/s3tc.h"
 #include "hw/xbox/nv2a/pgraph/texture.h"
+#include "hw/xbox/nv2a/pgraph/util.h"
 #include "debug.h"
 #include "renderer.h"
 
@@ -72,7 +73,7 @@ void pgraph_gl_mark_textures_possibly_dirty(NV2AState *d,
         .end = end,
     };
 
-    lru_visit_active(&r->texture_cache,
+    lru_visit_active_lru_ordered(&r->texture_cache,
                      mark_textures_possibly_dirty_visitor,
                      &test);
 }

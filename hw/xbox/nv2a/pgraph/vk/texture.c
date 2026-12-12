@@ -26,6 +26,7 @@
 #include "qemu/osdep.h"
 #include "hw/xbox/nv2a/pgraph/s3tc.h"
 #include "hw/xbox/nv2a/pgraph/swizzle.h"
+#include "hw/xbox/nv2a/pgraph/util.h"
 #include "qemu/fast-hash.h"
 #include "qemu/lru.h"
 #include "renderer.h"
@@ -438,7 +439,7 @@ void pgraph_vk_mark_textures_possibly_dirty(NV2AState *d,
         .end = end,
     };
 
-    lru_visit_active(&d->pgraph.vk_renderer_state->texture_cache,
+    lru_visit_active_lru_ordered(&d->pgraph.vk_renderer_state->texture_cache,
                      mark_textures_possibly_dirty_visitor,
                      &test);
 }
