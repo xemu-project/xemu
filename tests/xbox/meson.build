@@ -1,3 +1,4 @@
+subdir('inline_value')
 subdir('point_size')
 subdir('ptimer')
 subdir('swizzle')
