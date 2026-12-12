@@ -75,7 +75,6 @@
 #define DPRINTF(...)
 #endif
 
-uint64_t vblank_interval_ns = 16666666LL;
 bool use_vblank_timer_thread = true;
 
 struct xemu_console {
@@ -762,7 +761,7 @@ static void vblank_timer_callback(void *opaque)
 
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
     process_vblank(scon);
-    timer_mod_ns(vblank_timer, now + vblank_interval_ns);
+    timer_mod_ns(vblank_timer, now + nv2a_get_vblank_interval_ns());
 }
 
 static void *vblank_timer_thread(void *opaque)
@@ -771,14 +770,16 @@ static void *vblank_timer_thread(void *opaque)
     int64_t next_vblank = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
 
     while (!qatomic_read(&qemu_exiting)) {
+        int64_t interval_ns = nv2a_get_vblank_interval_ns();
+
         // Schedule next vblank at fixed interval (absolute deadline)
-        next_vblank += vblank_interval_ns;
+        next_vblank += interval_ns;
 
         // Wait until deadline
         int64_t now = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
         if (now < next_vblank) {
             SDL_DelayPrecise(next_vblank - now);
-        } else if (now > next_vblank + vblank_interval_ns) {
+        } else if (now > next_vblank + interval_ns) {
             // We've fallen behind by more than one frame, reset to avoid
             // rapid-fire catch-up
             next_vblank = now;
@@ -1218,7 +1219,8 @@ static void display_init(DisplayState *ds, DisplayOptions *o)
                            &scon_list[0], QEMU_THREAD_JOINABLE);
     } else {
         vblank_timer = timer_new_ns(QEMU_CLOCK_REALTIME, vblank_timer_callback, &scon_list[0]);
-        timer_mod_ns(vblank_timer, qemu_clock_get_ns(QEMU_CLOCK_REALTIME) + vblank_interval_ns);
+        timer_mod_ns(vblank_timer, qemu_clock_get_ns(QEMU_CLOCK_REALTIME) +
+                                   nv2a_get_vblank_interval_ns());
     }
 
     /* Tell main thread to go ahead and create the app and enter the run loop */
