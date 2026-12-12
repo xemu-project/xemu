@@ -250,6 +250,8 @@ void pgraph_context_switch(NV2AState *d, unsigned int channel_id)
 
 static const PGRAPHRenderer *renderers[CONFIG_DISPLAY_RENDERER__COUNT];
 
+bool nv2a_renderer_init_failed;
+
 void pgraph_renderer_register(const PGRAPHRenderer *renderer)
 {
     assert(renderer->type < CONFIG_DISPLAY_RENDERER__COUNT);
@@ -381,7 +383,6 @@ static void init_renderer(PGRAPHState *pg)
     static const CONFIG_DISPLAY_RENDERER fallback_order[] = {
         CONFIG_DISPLAY_RENDERER_OPENGL,
         CONFIG_DISPLAY_RENDERER_VULKAN,
-        CONFIG_DISPLAY_RENDERER_NULL,
     };
     CONFIG_DISPLAY_RENDERER failed = g_config.display.renderer;
 
@@ -400,7 +401,7 @@ static void init_renderer(PGRAPHState *pg)
     }
 
     fprintf(stderr, "Fatal error: cannot initialize renderer\n");
-    exit(1);
+    qatomic_set(&nv2a_renderer_init_failed, true);
 }
 
 void pgraph_init_thread(NV2AState *d)
@@ -414,7 +415,8 @@ void pgraph_destroy(PGRAPHState *pg)
 
     pgraph_vsh_carryover_invalidate_cache(pg);
 
-    if (pg->renderer->ops.finalize) {
+    if (!qatomic_read(&nv2a_renderer_init_failed) &&
+        pg->renderer->ops.finalize) {
        pg->renderer->ops.finalize(d);
     }
 
