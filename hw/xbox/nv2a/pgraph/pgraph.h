@@ -252,6 +252,9 @@ typedef struct PGRAPHState {
     bool sync_pending;
     QemuEvent sync_complete;
 
+    bool surface_downloads_requested;
+    QemuEvent surface_downloads_complete;
+
     bool framebuffer_in_use;
 
     enum {
@@ -278,6 +281,22 @@ void pgraph_init_thread(NV2AState *d);
 void pgraph_destroy(PGRAPHState *pg);
 void pgraph_context_switch(NV2AState *d, unsigned int channel_id);
 void pgraph_process_pending(NV2AState *d);
+
+/* Requests a download of surfaces flagged download_pending. The caller must
+ * hold d->pgraph.lock. */
+void pgraph_request_surface_downloads(NV2AState *d);
+
+/* Wakes PFIFO and waits for the requested downloads. Must not be called on
+ * the PFIFO thread, or while holding a lock needed by PFIFO in order to
+ * complete surface downloads. E.g., d->pgraph.lock, d->pfifo.lock or
+ * d->pgraph.renderer_lock. */
+void pgraph_wait_for_surface_downloads(NV2AState *d);
+
+/* Clears the download request and wakes waiters once all download_pending
+ * surfaces have been downloaded. Must be called on the PFIFO thread while
+ * holding d->pgraph.lock. */
+void pgraph_complete_surface_downloads(NV2AState *d);
+
 void pgraph_process_pending_reports(NV2AState *d);
 void pgraph_pre_savevm_trigger(NV2AState *d);
 void pgraph_pre_savevm_wait(NV2AState *d);
@@ -290,6 +309,8 @@ int pgraph_method(NV2AState *d, unsigned int subchannel, unsigned int method,
                   bool inc);
 void pgraph_check_within_begin_end_block(PGRAPHState *pg);
 
+/* PFIFO thread entry point. Must not take the BQL: BQL holders wait on this
+ * thread (e.g. for surface downloads triggered by guest memory access). */
 void *pfifo_thread(void *arg);
 void pfifo_kick(NV2AState *d);
 

@@ -239,12 +239,8 @@ void pgraph_context_switch(NV2AState *d, unsigned int channel_id)
                             NV_PGRAPH_DEBUG_3_HW_CONTEXT_SWITCH));
 
         pg->waiting_for_context_switch = true;
-        qemu_mutex_unlock(&pg->lock);
-        bql_lock();
         pg->pending_interrupts |= NV_PGRAPH_INTR_CONTEXT_SWITCH;
-        nv2a_update_irq(d);
-        bql_unlock();
-        qemu_mutex_lock(&pg->lock);
+        nv2a_schedule_update_irq(d);
     }
 }
 
@@ -265,6 +261,7 @@ void pgraph_init(NV2AState *d)
     qemu_mutex_init(&pg->renderer_lock);
     qemu_event_init(&pg->sync_complete, false);
     qemu_event_init(&pg->flush_complete, false);
+    qemu_event_init(&pg->surface_downloads_complete, false);
     qemu_event_init(&pg->renderer_switch_complete, false);
     pg->renderer_switch_phase = PGRAPH_RENDERER_SWITCH_PHASE_IDLE;
 
@@ -925,11 +922,7 @@ DEF_METHOD(NV097, NO_OPERATION)
     pg->pending_interrupts |= NV_PGRAPH_INTR_ERROR;
     pg->waiting_for_nop = true;
 
-    qemu_mutex_unlock(&pg->lock);
-    bql_lock();
-    nv2a_update_irq(d);
-    bql_unlock();
-    qemu_mutex_lock(&pg->lock);
+    nv2a_schedule_update_irq(d);
 }
 
 DEF_METHOD(NV097, WAIT_FOR_IDLE)
@@ -3184,6 +3177,26 @@ static void do_wait_for_renderer_switch(CPUState *cpu, run_on_cpu_data data)
     pfifo_kick(d);
     qemu_mutex_unlock(&d->pfifo.lock);
     qemu_event_wait(&d->pgraph.renderer_switch_complete);
+}
+
+void pgraph_request_surface_downloads(NV2AState *d)
+{
+    qemu_event_reset(&d->pgraph.surface_downloads_complete);
+    qatomic_set(&d->pgraph.surface_downloads_requested, true);
+}
+
+void pgraph_wait_for_surface_downloads(NV2AState *d)
+{
+    qemu_mutex_lock(&d->pfifo.lock);
+    pfifo_kick(d);
+    qemu_mutex_unlock(&d->pfifo.lock);
+    qemu_event_wait(&d->pgraph.surface_downloads_complete);
+}
+
+void pgraph_complete_surface_downloads(NV2AState *d)
+{
+    qatomic_set(&d->pgraph.surface_downloads_requested, false);
+    qemu_event_set(&d->pgraph.surface_downloads_complete);
 }
 
 void pgraph_process_pending(NV2AState *d)

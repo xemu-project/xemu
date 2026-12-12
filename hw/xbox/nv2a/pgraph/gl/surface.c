@@ -430,6 +430,10 @@ static void surface_access_callback(void *opaque, MemoryRegion *mr, hwaddr addr,
     qemu_mutex_lock(&d->pgraph.lock);
 
     PGRAPHGLState *r = d->pgraph.gl_renderer_state;
+    if (!r || d->pgraph.renderer->type != CONFIG_DISPLAY_RENDERER_OPENGL) {
+        qemu_mutex_unlock(&d->pgraph.lock);
+        return;
+    }
     bool wait_for_downloads = false;
 
     SurfaceBinding *surface;
@@ -456,15 +460,14 @@ static void surface_access_callback(void *opaque, MemoryRegion *mr, hwaddr addr,
         }
     }
 
+    if (wait_for_downloads) {
+        pgraph_request_surface_downloads(d);
+    }
+
     qemu_mutex_unlock(&d->pgraph.lock);
 
     if (wait_for_downloads) {
-        qemu_mutex_lock(&d->pfifo.lock);
-        qemu_event_reset(&r->downloads_complete);
-        qatomic_set(&r->downloads_pending, true);
-        pfifo_kick(d);
-        qemu_mutex_unlock(&d->pfifo.lock);
-        qemu_event_wait(&r->downloads_complete);
+        pgraph_wait_for_surface_downloads(d);
     }
 }
 
@@ -837,8 +840,7 @@ void pgraph_gl_process_pending_downloads(NV2AState *d)
         surface_download(d, surface, false);
     }
 
-    qatomic_set(&r->downloads_pending, false);
-    qemu_event_set(&r->downloads_complete);
+    pgraph_complete_surface_downloads(d);
 }
 
 void pgraph_gl_download_dirty_surfaces(NV2AState *d)
@@ -1456,8 +1458,6 @@ void pgraph_gl_init_surfaces(PGRAPHState *pg)
     glGenFramebuffers(1, &r->gl_framebuffer);
     glBindFramebuffer(GL_FRAMEBUFFER, r->gl_framebuffer);
     QTAILQ_INIT(&r->surfaces);
-    r->downloads_pending = false;
-    qemu_event_init(&r->downloads_complete, false);
     qemu_event_init(&r->dirty_surfaces_download_complete, false);
 
     init_render_to_texture(pg);
