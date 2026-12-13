@@ -1521,14 +1521,16 @@ static MString* psh_convert(struct PixelShader *ps)
             ps->code,
             "// Color Space Convert (Studio-swing BT.601 YCbCr -> RGB)\n"
             "{\n"
-            "  vec3 csc_ycbcr = clamp(fragColor.rgb, 0.0, 1.0);\n"
-            "  float csc_y = 1.16438356 * (csc_ycbcr.r - 16.0 / 255.0);\n"
-            "  float csc_cb = csc_ycbcr.g - 128.0 / 255.0;\n"
-            "  float csc_cr = csc_ycbcr.b - 128.0 / 255.0;\n"
-            "  fragColor.rgb = clamp(vec3(\n"
-            "      csc_y + 1.59602678 * csc_cr,\n"
-            "      csc_y - 0.39176229 * csc_cb - 0.81296765 * csc_cr,\n"
-            "      csc_y + 2.01723214 * csc_cb), 0.0, 1.0);\n"
+            "  ivec3 csc_in = ivec3(round(clamp(fragColor.rgb, 0.0, 1.0) * 255.0));\n"
+            "  int csc_y = 149 * (csc_in.r - 16);\n"
+            "  int csc_cb = csc_in.g - 128;\n"
+            "  int csc_cr = csc_in.b - 128;\n"
+            "  ivec3 csc_rgb = ivec3(\n"
+            "      ((csc_y - 48) >> 7) + 2 * ((409 * csc_cr + 128) >> 9),\n"
+            "      ((csc_y + 80) >> 7) - 2 * ((25 * csc_cb) >> 7)\n"
+            "          - 2 * ((13 * csc_cr) >> 5),\n"
+            "      ((csc_y - 48) >> 7) + ((129 * csc_cb) >> 6));\n"
+            "  fragColor.rgb = vec3(clamp(csc_rgb, 0, 255)) / 255.0;\n"
             "}\n");
         break;
     case COLOR_SPACE_CONVERT_FULL_RANGE_CRYCB_TO_RGB:
@@ -1536,14 +1538,14 @@ static MString* psh_convert(struct PixelShader *ps)
             ps->code,
             "// Color Space Convert (Full-range BT.601 YCbCr -> RGB)\n"
             "{\n"
-            "  vec3 csc_ycbcr = clamp(fragColor.rgb, 0.0, 1.0);\n"
-            "  float csc_y = csc_ycbcr.r;\n"
-            "  float csc_cb = csc_ycbcr.g - 128.0 / 255.0;\n"
-            "  float csc_cr = csc_ycbcr.b - 128.0 / 255.0;\n"
-            "  fragColor.rgb = clamp(vec3(\n"
-            "      csc_y + 1.402 * csc_cr,\n"
-            "      csc_y - 0.344136 * csc_cb - 0.714136 * csc_cr,\n"
-            "      csc_y + 1.772 * csc_cb), 0.0, 1.0);\n"
+            "  ivec3 csc_in = ivec3(round(clamp(fragColor.rgb, 0.0, 1.0) * 255.0));\n"
+            "  int csc_cb = csc_in.g - 128;\n"
+            "  int csc_cr = csc_in.b - 128;\n"
+            "  ivec3 csc_rgb = csc_in.rrr + 2 * ivec3(\n"
+            "      (359 * csc_cr) >> 9,\n"
+            "      -((11 * csc_cb) >> 6) - ((183 * csc_cr) >> 9),\n"
+            "      (453 * csc_cb) >> 9);\n"
+            "  fragColor.rgb = vec3(clamp(csc_rgb, 0, 255)) / 255.0;\n"
             "}\n");
         break;
     default:
