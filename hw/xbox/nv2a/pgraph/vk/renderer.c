@@ -190,7 +190,7 @@ static NV2AFramebufferSurface pgraph_vk_get_framebuffer_surface(NV2AState *d)
     qemu_event_wait(&d->pgraph.sync_complete);
 
     fb.texture = r->display.gl_texture_id;
-    fb.target = GL_TEXTURE_2D;
+    fb.target = r->display.gl_texture_target;
     return fb;
 }
 

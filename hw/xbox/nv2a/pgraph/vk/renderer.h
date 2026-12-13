@@ -43,8 +43,11 @@
 #include "glsl.h"
 
 #ifdef __APPLE__
+#include <IOSurface/IOSurfaceRef.h>
+
 // No Vulkan driver for macOS can share image memory with OpenGL, so displayed
-// frames are copied instead.
+// frames are copied instead: into an IOSurface that OpenGL textures from
+// where the driver can import host memory, into an ordinary texture otherwise.
 #define HAVE_EXTERNAL_MEMORY 0
 #else
 #define HAVE_EXTERNAL_MEMORY 1
@@ -298,8 +301,14 @@ typedef struct PGRAPHVkDisplayState {
     VkBuffer readback_buffer;
     VmaAllocation readback_allocation;
     void *readback_ptr;
+#ifdef __APPLE__
+    IOSurfaceRef iosurface;
+    VkDeviceMemory iosurface_memory;
+    uint32_t iosurface_row_length;
+#endif
 #endif
     GLuint gl_texture_id;
+    GLenum gl_texture_target;
 } PGRAPHVkDisplayState;
 
 typedef struct ComputePipelineKey {
@@ -333,6 +342,7 @@ typedef struct PGRAPHVkState {
     bool debug_utils_extension_enabled;
     bool custom_border_color_extension_enabled;
     bool memory_budget_extension_enabled;
+    bool external_memory_host_extension_enabled;
 
     VkPhysicalDevice physical_device;
     VkPhysicalDeviceFeatures enabled_physical_device_features;
