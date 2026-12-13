@@ -25,11 +25,14 @@
 #include "xui/gl-helpers.hh"
 
 static GLuint display_tex = 0;
+static GLenum display_tex_target = GL_TEXTURE_2D;
 static bool display_flip = false;
 
-void xemu_snapshots_set_framebuffer_texture(GLuint tex, bool flip)
+void xemu_snapshots_set_framebuffer_texture(GLuint tex, GLenum target,
+                                            bool flip)
 {
     display_tex = tex;
+    display_tex_target = target;
     display_flip = flip;
 }
 
@@ -69,7 +72,8 @@ void *xemu_snapshots_create_framebuffer_thumbnail_png(size_t *size)
     }
 
     std::vector<uint8_t> png;
-    if (!RenderFramebufferToPng(display_tex, display_flip, png,
+    if (!RenderFramebufferToPng(display_tex, display_tex_target, display_flip,
+                                png,
                                 2 * XEMU_SNAPSHOT_THUMBNAIL_WIDTH,
                                 2 * XEMU_SNAPSHOT_THUMBNAIL_HEIGHT)) {
         return NULL;

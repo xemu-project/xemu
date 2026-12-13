@@ -406,10 +406,11 @@ void pgraph_gl_sync(NV2AState *d)
     qemu_event_set(&d->pgraph.sync_complete);
 }
 
-int pgraph_gl_get_framebuffer_surface(NV2AState *d)
+NV2AFramebufferSurface pgraph_gl_get_framebuffer_surface(NV2AState *d)
 {
     PGRAPHState *pg = &d->pgraph;
     PGRAPHGLState *r = pg->gl_renderer_state;
+    NV2AFramebufferSurface fb = { 0 };
 
     qemu_mutex_lock(&d->pfifo.lock);
     // FIXME: Possible race condition with pgraph, consider lock
@@ -421,7 +422,7 @@ int pgraph_gl_get_framebuffer_surface(NV2AState *d)
         d, d->pcrtc.start + vga_display_params.line_offset);
     if (surface == NULL || !surface->color) {
         qemu_mutex_unlock(&d->pfifo.lock);
-        return 0;
+        return fb;
     }
 
     assert(surface->color);
@@ -439,5 +440,7 @@ int pgraph_gl_get_framebuffer_surface(NV2AState *d)
     qemu_mutex_unlock(&d->pfifo.lock);
     qemu_event_wait(&d->pgraph.sync_complete);
 
-    return r->gl_display_buffer;
+    fb.texture = r->gl_display_buffer;
+    fb.target = GL_TEXTURE_2D;
+    return fb;
 }
