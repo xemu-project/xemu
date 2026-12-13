@@ -142,10 +142,11 @@ static void pgraph_null_surface_update(NV2AState *d, bool upload,
 {
 }
 
-static int pgraph_null_get_framebuffer_surface(NV2AState *d)
+static NV2AFramebufferSurface pgraph_null_get_framebuffer_surface(NV2AState *d)
 {
     PGRAPHState *pg = &d->pgraph;
     PGRAPHNullState *r = pg->null_renderer_state;
+    NV2AFramebufferSurface fb = { 0 };
     if (r) {
         if (!r->blank_texture) {
             static const uint8_t black_pixel[4] = { 0, 0, 0, 255 };
@@ -157,10 +158,11 @@ static int pgraph_null_get_framebuffer_surface(NV2AState *d)
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         }
 
-        return r->blank_texture;
+        fb.texture = r->blank_texture;
+        fb.target = GL_TEXTURE_2D;
     }
 
-    return 0;
+    return fb;
 }
 
 static PGRAPHRenderer pgraph_null_renderer = {

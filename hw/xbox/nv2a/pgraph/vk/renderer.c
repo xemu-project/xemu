@@ -161,10 +161,11 @@ static void pgraph_vk_pre_shutdown_wait(NV2AState *d)
     // qemu_event_wait(&d->pgraph.vk_renderer_state->shader_cache_writeback_complete);   
 }
 
-static int pgraph_vk_get_framebuffer_surface(NV2AState *d)
+static NV2AFramebufferSurface pgraph_vk_get_framebuffer_surface(NV2AState *d)
 {
     PGRAPHState *pg = &d->pgraph;
     PGRAPHVkState *r = pg->vk_renderer_state;
+    NV2AFramebufferSurface fb = { 0 };
 
     qemu_mutex_lock(&d->pfifo.lock);
 
@@ -175,7 +176,7 @@ static int pgraph_vk_get_framebuffer_surface(NV2AState *d)
         d, d->pcrtc.start + vga_display_params.line_offset);
     if (surface == NULL || !surface->color) {
         qemu_mutex_unlock(&d->pfifo.lock);
-        return 0;
+        return fb;
     }
 
     assert(surface->color);
@@ -187,7 +188,10 @@ static int pgraph_vk_get_framebuffer_surface(NV2AState *d)
     pfifo_kick(d);
     qemu_mutex_unlock(&d->pfifo.lock);
     qemu_event_wait(&d->pgraph.sync_complete);
-    return r->display.gl_texture_id;
+
+    fb.texture = r->display.gl_texture_id;
+    fb.target = GL_TEXTURE_2D;
+    return fb;
 }
 
 static PGRAPHRenderer pgraph_vk_renderer = {
