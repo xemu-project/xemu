@@ -170,6 +170,7 @@ DEF(sqrt_f32, 1, 1, 0, TCG_OPF_FP)
 DEF(sqrt_f64, 1, 1, 0, TCG_OPF_FP)
 DEF(sub_f32, 1, 2, 0, TCG_OPF_FP)
 DEF(sub_f64, 1, 2, 0, TCG_OPF_FP)
+DEF(fp_arith_s, 1, 2, 1, TCG_OPF_FP)
 
 /* Host vector support.  */
 
