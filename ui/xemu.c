@@ -660,11 +660,20 @@ static void xb_surface_gl_create_texture(DisplaySurface *surface)
 {
     assert(QEMU_IS_ALIGNED(surface_stride(surface), surface_bytes_per_pixel(surface)));
 
+    GLint internal_format = GL_RGB;
+
     switch (surface_format(surface)) {
     case PIXMAN_BE_b8g8r8x8:
     case PIXMAN_BE_b8g8r8a8:
         surface->glformat = GL_BGRA_EXT;
         surface->gltype = GL_UNSIGNED_BYTE;
+        /*
+         * Keep all four components so the upload needs no conversion, and
+         * ignore alpha when sampling instead. On macOS, converting to RGB is
+         * handed to worker threads, which crashes in libGLImage if the
+         * renderer is uploading a depth/stencil surface at the same time.
+         */
+        internal_format = GL_RGBA8;
         break;
     case PIXMAN_BE_x8r8g8b8:
     case PIXMAN_BE_a8r8g8b8:
@@ -685,13 +694,14 @@ static void xb_surface_gl_create_texture(DisplaySurface *surface)
     glBindTexture(GL_TEXTURE_2D, surface->texture);
     glPixelStorei(GL_UNPACK_ROW_LENGTH_EXT,
                   surface_stride(surface) / surface_bytes_per_pixel(surface));
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB,
+    glTexImage2D(GL_TEXTURE_2D, 0, internal_format,
                  surface_width(surface),
                  surface_height(surface),
                  0, surface->glformat, surface->gltype,
                  surface_data(surface));
     glPixelStorei(GL_UNPACK_ROW_LENGTH_EXT, 0);
 
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_ONE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 }
