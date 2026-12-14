@@ -34,6 +34,14 @@ enum PshDepthFormat {
     DEPTH_FORMAT_F16,
 };
 
+enum PshTexEncoding {
+    TEX_ENCODING_DEFAULT,
+    /* X8_Y24 depth stored as a packed integer (Vulkan only). */
+    TEX_ENCODING_X8Y24,
+    /* YB16YA16 stored as R16G16 (R = YA, G = YB). */
+    TEX_ENCODING_YB16YA16,
+};
+
 typedef struct PshState {
     uint32_t combiner_control;
     uint32_t shader_stage_program;
@@ -45,13 +53,14 @@ typedef struct PshState {
     uint32_t alpha_inputs[8], alpha_outputs[8];
 
     bool point_sprite;
+    bool light_two_side;
     bool rect_tex[4];
     bool snorm_tex[4];
     bool compare_mode[4][4];
     bool alphakill[4];
     int colorkey_mode[4];
     enum ConvolutionFilter conv_tex[4];
-    bool tex_x8y24[4];
+    enum PshTexEncoding tex_encoding[4];
     int dim_tex[4];
     bool tex_cubemap[4];
 

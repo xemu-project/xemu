@@ -81,26 +81,24 @@ static const VkBlendOp pgraph_blend_equation_vk_map[] = {
     VK_BLEND_OP_ADD,
 };
 
-/* FIXME
-static const GLenum pgraph_blend_logicop_map[] = {
-    GL_CLEAR,
-    GL_AND,
-    GL_AND_REVERSE,
-    GL_COPY,
-    GL_AND_INVERTED,
-    GL_NOOP,
-    GL_XOR,
-    GL_OR,
-    GL_NOR,
-    GL_EQUIV,
-    GL_INVERT,
-    GL_OR_REVERSE,
-    GL_COPY_INVERTED,
-    GL_OR_INVERTED,
-    GL_NAND,
-    GL_SET,
+static const VkLogicOp pgraph_blend_logicop_vk_map[] = {
+    VK_LOGIC_OP_CLEAR,
+    VK_LOGIC_OP_AND,
+    VK_LOGIC_OP_AND_REVERSE,
+    VK_LOGIC_OP_COPY,
+    VK_LOGIC_OP_AND_INVERTED,
+    VK_LOGIC_OP_NO_OP,
+    VK_LOGIC_OP_XOR,
+    VK_LOGIC_OP_OR,
+    VK_LOGIC_OP_NOR,
+    VK_LOGIC_OP_EQUIVALENT,
+    VK_LOGIC_OP_INVERT,
+    VK_LOGIC_OP_OR_REVERSE,
+    VK_LOGIC_OP_COPY_INVERTED,
+    VK_LOGIC_OP_OR_INVERTED,
+    VK_LOGIC_OP_NAND,
+    VK_LOGIC_OP_SET,
 };
-*/
 
 static const VkCullModeFlags pgraph_cull_face_vk_map[] = {
     0,
@@ -297,9 +295,15 @@ static const VkColorFormatInfo kelvin_color_format_vk_map[66] = {
         VK_FORMAT_R8G8_UNORM,
         { VK_COMPONENT_SWIZZLE_ONE, VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_ONE }
     },
+    [NV097_SET_TEXTURE_FORMAT_COLOR_SZ_YB_16_YA_16] = {
+        VK_FORMAT_R16G16_UNORM,
+    },
     [NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_Y16] = {
         VK_FORMAT_R8G8_UNORM,
         { VK_COMPONENT_SWIZZLE_ONE, VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_ONE }
+    },
+    [NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_YB16YA16] = {
+        VK_FORMAT_R16G16_UNORM,
     },
     [NV097_SET_TEXTURE_FORMAT_COLOR_SZ_A8B8G8R8] = {
         VK_FORMAT_R8G8B8A8_UNORM,

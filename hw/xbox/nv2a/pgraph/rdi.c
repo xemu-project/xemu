@@ -46,7 +46,13 @@ void pgraph_rdi_write(PGRAPHState *pg, unsigned int select,
     switch(select) {
     case RDI_INDEX_VTX_CONSTANTS0:
     case RDI_INDEX_VTX_CONSTANTS1:
-        assert(!"Untested vertex constants select"); /* Untested */
+        /*
+         * FIXME: RDI_INDEX_VTX_CONSTANTS0 (0x17) and RDI_INDEX_VTX_CONSTANTS1
+         * (0xCC) are backed by the same pg->vsh_constants array here. On real
+         * hardware, writing to one bank via RDI does not modify the other
+         * (both are updated together by NV097_SET_TRANSFORM_CONSTANT and
+         * NV_PGRAPH_CHANNEL_CTX_TRIGGER_READ_IN).
+         */
         assert((address / 4) < NV2A_VERTEXSHADER_CONSTANTS);
         pg->vsh_constants_dirty[address / 4] |=
             (val != pg->vsh_constants[address / 4][3 - address % 4]);

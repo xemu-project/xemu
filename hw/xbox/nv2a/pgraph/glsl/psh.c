@@ -85,6 +85,9 @@ void pgraph_glsl_set_psh_state(PGRAPHState *pg, PshState *state)
     state->window_clip_exclusive = pgraph_reg_r(pg, NV_PGRAPH_SETUPRASTER) &
                                    NV_PGRAPH_SETUPRASTER_WINDOWCLIPTYPE;
     state->combiner_control = pgraph_reg_r(pg, NV_PGRAPH_COMBINECTL);
+    state->light_two_side =
+        GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_SETUPRASTER),
+                 NV_PGRAPH_SETUPRASTER_LIGHT_TWO_SIDE_ENABLE);
     state->shader_stage_program = pgraph_reg_r(pg, NV_PGRAPH_SHADERPROG);
     state->other_stage_input = pgraph_reg_r(pg, NV_PGRAPH_SHADERCTL);
     state->final_inputs_0 = pgraph_reg_r(pg, NV_PGRAPH_COMBINESPECFOG0);
@@ -146,11 +149,19 @@ void pgraph_glsl_set_psh_state(PGRAPHState *pg, PshState *state)
         unsigned int color_format = GET_MASK(tex_fmt, NV_PGRAPH_TEXFMT0_COLOR);
         BasicColorFormatInfo f = kelvin_color_format_info_map[color_format];
         state->rect_tex[i] = f.linear;
-        state->tex_x8y24[i] =
-            color_format ==
-                NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_DEPTH_X8_Y24_FIXED ||
-            color_format ==
-                NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_DEPTH_X8_Y24_FLOAT;
+        switch (color_format) {
+        case NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_DEPTH_X8_Y24_FIXED:
+        case NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_DEPTH_X8_Y24_FLOAT:
+            state->tex_encoding[i] = TEX_ENCODING_X8Y24;
+            break;
+        case NV097_SET_TEXTURE_FORMAT_COLOR_SZ_YB_16_YA_16:
+        case NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_YB16YA16:
+            state->tex_encoding[i] = TEX_ENCODING_YB16YA16;
+            break;
+        default:
+            state->tex_encoding[i] = TEX_ENCODING_DEFAULT;
+            break;
+        }
 
         uint32_t border_source =
             GET_MASK(tex_fmt, NV_PGRAPH_TEXFMT0_BORDER_SOURCE);
@@ -654,7 +665,7 @@ static const char *get_sampler_type(struct PixelShader *ps, enum PS_TEXTUREMODES
 
     case PS_TEXTUREMODES_PROJECT2D:
         if (dim == 2) {
-            if (state->tex_x8y24[i] && ps->opts.vulkan) {
+            if (state->tex_encoding[i] == TEX_ENCODING_X8Y24 && ps->opts.vulkan) {
                 return "usampler2D";
             }
             if (state->tex_cubemap[i]) {
@@ -682,7 +693,7 @@ static const char *get_sampler_type(struct PixelShader *ps, enum PS_TEXTUREMODES
 
     case PS_TEXTUREMODES_PROJECT3D:
     case PS_TEXTUREMODES_DOT_STR_3D:
-        if (state->tex_x8y24[i] && ps->opts.vulkan) {
+        if (state->tex_encoding[i] == TEX_ENCODING_X8Y24 && ps->opts.vulkan) {
             return "usampler2D";
         }
         if (state->shadow_map[i]) {
@@ -741,7 +752,8 @@ static void psh_append_shadowmap(const struct PixelShader *ps, int i, bool compa
 
     const char *comparison = shadow_comparison_map[ps->state->shadow_depth_func];
 
-    bool extract_msb_24b = ps->state->tex_x8y24[i] && ps->opts.vulkan;
+    bool extract_msb_24b =
+        ps->state->tex_encoding[i] == TEX_ENCODING_X8Y24 && ps->opts.vulkan;
 
     mstring_append_fmt(
         vars, "%svec4 t%d_depth%s = textureProj(texSamp%d, %s(pT%d.xyw));\n",
@@ -911,14 +923,21 @@ static MString* psh_convert(struct PixelShader *ps)
         "vec3 dotmap_minus1_to_1(vec4 col) {\n"
         "    return vec3(sign3(col.r),sign3(col.g),sign3(col.b));\n"
         "}\n"
+        "uint round_half_up(float v) {\n"
+        "    return uint(floor(v + 0.5));\n"
+        "}\n"
         "vec3 dotmap_hilo_1(vec4 col) {\n"
-        "    uint hi_i = uint(col.a * float(0xff)) << 8\n"
-        "              | uint(col.r * float(0xff));\n"
-        "    uint lo_i = uint(col.g * float(0xff)) << 8\n"
-        "              | uint(col.b * float(0xff));\n"
-        "    float hi_f = float(hi_i) / float(0xffff);\n"
-        "    float lo_f = float(lo_i) / float(0xffff);\n"
-        "    return vec3(hi_f, lo_f, 1.0);\n"
+        "    uint hi_i = round_half_up(col.a * 255.0) << 8\n"
+        "              | round_half_up(col.r * 255.0);\n"
+        "    uint lo_i = round_half_up(col.g * 255.0) << 8\n"
+        "              | round_half_up(col.b * 255.0);\n"
+        "    return vec3(float(hi_i) / 65535.0, float(lo_i) / 65535.0, 1.0);\n"
+        "}\n"
+        "vec4 yb16ya16_to_rgba(vec2 ya_yb) {\n"
+        "    uint ya = round_half_up(ya_yb.x * 65535.0);\n"
+        "    uint yb = round_half_up(ya_yb.y * 65535.0);\n"
+        "    return vec4(float(yb & 0xFFu), float(ya >> 8u), float(ya & 0xFFu),\n"
+        "                float(yb >> 8u)) / 255.0;\n"
         "}\n"
         "vec3 dotmap_hilo_hemisphere_d3d(vec4 col) {\n"
         "    return col.rgb;\n" // FIXME
@@ -1088,8 +1107,17 @@ static MString* psh_convert(struct PixelShader *ps)
     }
 
     MString *vars = mstring_new();
-    mstring_append(vars, "vec4 pD0 = vtxD0;\n");
-    mstring_append(vars, "vec4 pD1 = vtxD1;\n");
+    if (ps->state->light_two_side) {
+        /* FIXME: gl_FrontFacing is always true for the line and point
+         * primitives emitted by the geometry shader for POLY_MODE_LINE and
+         * POLY_MODE_POINT, so back facing polygons drawn in those modes get the
+         * front colors. See the matching culling TODO in geom.c. */
+        mstring_append(vars, "vec4 pD0 = gl_FrontFacing ? vtxD0 : vtxB0;\n"
+                             "vec4 pD1 = gl_FrontFacing ? vtxD1 : vtxB1;\n");
+    } else {
+        mstring_append(vars, "vec4 pD0 = vtxD0;\n");
+        mstring_append(vars, "vec4 pD1 = vtxD1;\n");
+    }
     mstring_append(vars, "vec4 pB0 = vtxB0;\n");
     mstring_append(vars, "vec4 pB1 = vtxB1;\n");
     mstring_append(vars, "vec4 pFog = vec4(fogColor.rgb, clamp(vtxFog, 0.0, 1.0));\n");
@@ -1097,7 +1125,6 @@ static MString* psh_convert(struct PixelShader *ps)
     mstring_append(vars, "vec4 pT1 = vtxT1;\n");
     mstring_append(vars, "vec4 pT2 = vtxT2;\n");
     if (ps->state->point_sprite) {
-        assert(!ps->state->rect_tex[3]);
         mstring_append(vars, "vec4 pT3 = vec4(gl_PointCoord, 1.0, 1.0);\n");
     } else {
         mstring_append(vars, "vec4 pT3 = vtxT3;\n");
@@ -1122,7 +1149,7 @@ static MString* psh_convert(struct PixelShader *ps)
 
         assert(ps->dot_map[i] < 8);
         const char *dotmap_func = dotmap_funcs[ps->dot_map[i]];
-        if (ps->dot_map[i] > 3) {
+        if (ps->dot_map[i] > PS_DOTMAPPING_HILO_1) {
             NV2A_UNIMPLEMENTED("Dot Mapping mode %s", dotmap_func);
         }
 
@@ -1254,9 +1281,7 @@ static MString* psh_convert(struct PixelShader *ps)
                         i, ps->state->dim_tex[i]);
                 assert(!"Unhandled texture dimensions");
             }
-
-            mstring_append_fmt(vars, "t%d = t%d * (bumpScale[%d] * dsdtl%d.p + bumpOffset[%d]);\n",
-                i, i, i, i, i);
+            /* Applied to tN RGB channels after conversions below. */
             break;
         case PS_TEXTUREMODES_BRDF:
             assert(i >= 2);
@@ -1394,6 +1419,18 @@ static MString* psh_convert(struct PixelShader *ps)
                 mstring_append_fmt(preflight, "layout(binding = %d) ", ps->opts.tex_binding + i);
             }
             mstring_append_fmt(preflight, "uniform %s texSamp%d;\n", sampler_type, i);
+
+            if (ps->state->tex_encoding[i] == TEX_ENCODING_YB16YA16) {
+                mstring_append_fmt(vars, "t%d = yb16ya16_to_rgba(t%d.rg);\n",
+                                   i, i);
+            }
+
+            if (ps->tex_modes[i] == PS_TEXTUREMODES_BUMPENVMAP_LUM) {
+                mstring_append_fmt(
+                    vars,
+                    "t%d.rgb *= bumpScale[%d] * dsdtl%d.p + bumpOffset[%d];\n",
+                    i, i, i, i);
+            }
 
             /* As this means a texture fetch does happen, do alphakill */
             if (ps->state->alphakill[i]) {

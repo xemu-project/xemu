@@ -880,6 +880,7 @@ static unsigned int vk_format_texel_size(VkFormat format)
     case VK_FORMAT_R16_UNORM:               return 2;
     case VK_FORMAT_B8G8R8A8_UNORM:          return 4;
     case VK_FORMAT_R8G8B8A8_UNORM:          return 4;
+    case VK_FORMAT_R16G16_UNORM:            return 4;
     case VK_FORMAT_R32_UINT:                return 4;
     default:                                return 0;
     }
@@ -1282,14 +1283,15 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
             };
         if (is_integer_type) {
             float rgba[4];
-            pgraph_argb_pack32_to_rgba_float(border_color_pack32, rgba);
+            pgraph_texture_border_color_to_rgba_float(
+                state.color_format, border_color_pack32, rgba);
             for (int i = 0; i < 4; i++) {
                 custom_border_color_create_info.customBorderColor.uint32[i] =
                     (uint32_t)((double)rgba[i] * (double)0xffffffff);
             }
         } else {
-            pgraph_argb_pack32_to_rgba_float(
-                border_color_pack32,
+            pgraph_texture_border_color_to_rgba_float(
+                state.color_format, border_color_pack32,
                 custom_border_color_create_info.customBorderColor.float32);
         }
         sampler_next_struct = &custom_border_color_create_info;

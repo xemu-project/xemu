@@ -64,10 +64,26 @@ static void append_skinning_code(MString *str, bool mix, unsigned int count,
     }
 }
 
+/* Returns the multiplier applied to a lighting term for the given color
+ * material source. */
+static const char *vertex_color_factor(enum MaterialColorSource src)
+{
+    switch (src) {
+    case MATERIAL_COLOR_SRC_DIFFUSE:
+        return "diffuse.rgb * ";
+    case MATERIAL_COLOR_SRC_SPECULAR:
+        return "specular.rgb * ";
+    case MATERIAL_COLOR_SRC_MATERIAL:
+    default:
+        return "";
+    }
+}
+
 void pgraph_glsl_gen_vsh_ff(const VshState *state, MString *header,
                             MString *body)
 {
     int i, j;
+    const bool two_side = state->fixed_function.light_two_side;
 
     mstring_append(header,
 "#define position      v0\n"
@@ -125,11 +141,17 @@ GLSL_DEFINE(invModelViewMat3, GLSL_C_MAT4(NV_IGRAPH_XF_XFCTX_IMMAT3))
 GLSL_DEFINE(eyePosition, GLSL_C(NV_IGRAPH_XF_XFCTX_EYEP))
 "\n"
 "#define lightAmbientColor(i) "
-    "ltctxb[" stringify(NV_IGRAPH_XF_LTCTXB_L0_AMB) " + (i)*6].xyz\n"
+    "ltctxb[" stringify(NV_IGRAPH_XF_LTCTXB_L0_AMB) " + (i)*6].rgb\n"
 "#define lightDiffuseColor(i) "
-    "ltctxb[" stringify(NV_IGRAPH_XF_LTCTXB_L0_DIF) " + (i)*6].xyz\n"
+    "ltctxb[" stringify(NV_IGRAPH_XF_LTCTXB_L0_DIF) " + (i)*6].rgb\n"
 "#define lightSpecularColor(i) "
-    "ltctxb[" stringify(NV_IGRAPH_XF_LTCTXB_L0_SPC) " + (i)*6].xyz\n"
+    "ltctxb[" stringify(NV_IGRAPH_XF_LTCTXB_L0_SPC) " + (i)*6].rgb\n"
+"#define lightBackAmbientColor(i) "
+    "ltctxb[" stringify(NV_IGRAPH_XF_LTCTXB_L0_BAMB) " + (i)*6].rgb\n"
+"#define lightBackDiffuseColor(i) "
+    "ltctxb[" stringify(NV_IGRAPH_XF_LTCTXB_L0_BDIF) " + (i)*6].rgb\n"
+"#define lightBackSpecularColor(i) "
+    "ltctxb[" stringify(NV_IGRAPH_XF_LTCTXB_L0_BSPC) " + (i)*6].rgb\n"
 "\n"
 "#define lightSpotFalloff(i) "
     "ltctxa[" stringify(NV_IGRAPH_XF_LTCTXA_L0_K) " + (i)*2].xyz\n"
@@ -139,8 +161,12 @@ GLSL_DEFINE(eyePosition, GLSL_C(NV_IGRAPH_XF_XFCTX_EYEP))
 "#define lightLocalRange(i) "
     "ltc1[" stringify(NV_IGRAPH_XF_LTC1_r0) " + (i)].x\n"
 "\n"
-GLSL_DEFINE(sceneAmbientColor, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_FR_AMB) ".xyz")
-GLSL_DEFINE(materialEmissionColor, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_CM_COL) ".xyz")
+GLSL_DEFINE(sceneAmbientColor, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_FR_AMB) ".rgb")
+GLSL_DEFINE(materialEmissionColor, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_CM_COL) ".rgb")
+GLSL_DEFINE(materialAlpha, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_CM_COL) ".a")
+GLSL_DEFINE(backSceneAmbientColor, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_BR_AMB) ".rgb")
+GLSL_DEFINE(backMaterialEmissionColor, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_BCM_COL) ".rgb")
+GLSL_DEFINE(backMaterialAlpha, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_BCM_COL) ".a")
 "\n"
 );
 
@@ -261,13 +287,19 @@ GLSL_DEFINE(materialEmissionColor, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_CM_COL) ".xyz
     if (!state->fixed_function.lighting) {
         mstring_append(body, "  oD0 = diffuse;\n");
         mstring_append(body, "  oD1 = specular;\n");
-        mstring_append(body, "  oB0 = backDiffuse;\n");
-        mstring_append(body, "  oB1 = backSpecular;\n");
+        if (two_side) {
+            /* Back facing colors are not passed through when lighting is
+             * disabled. */
+            mstring_append(body, "  oB0 = vec4(0.0, 0.0, 0.0, 1.0);\n"
+                                 "  oB1 = vec4(0.0, 0.0, 0.0, 1.0);\n");
+        } else {
+            mstring_append(body, "  oB0 = backDiffuse;\n");
+            mstring_append(body, "  oB1 = backSpecular;\n");
+        }
     } else {
-        //FIXME: Do 2 passes if we want 2 sided-lighting?
         static const char alpha_source_diffuse[] = "diffuse.a";
         static const char alpha_source_specular[] = "specular.a";
-        static const char alpha_source_material[] = "material_alpha";
+        static const char alpha_source_material[] = "materialAlpha";
         const char *alpha_source = alpha_source_diffuse;
         if (state->fixed_function.diffuse_src == MATERIAL_COLOR_SRC_MATERIAL) {
             alpha_source = alpha_source_material;
@@ -317,6 +349,54 @@ GLSL_DEFINE(materialEmissionColor, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_CM_COL) ".xyz
 
         mstring_append(body, "oD1 = vec4(0.0, 0.0, 0.0, specular.a);\n");
 
+        if (two_side) {
+            /* Back facing colors are lit with the negated normal, the back
+             * light colors and the back material. Back color material sources
+             * select the front vertex diffuse and specular colors. */
+            const enum MaterialColorSource b_emission =
+                state->fixed_function.back_emission_src;
+            const enum MaterialColorSource b_ambient =
+                state->fixed_function.back_ambient_src;
+
+            const char *b_alpha_source = "backMaterialAlpha";
+            if (state->fixed_function.back_diffuse_src ==
+                MATERIAL_COLOR_SRC_DIFFUSE) {
+                b_alpha_source = alpha_source_diffuse;
+            } else if (state->fixed_function.back_diffuse_src ==
+                       MATERIAL_COLOR_SRC_SPECULAR) {
+                b_alpha_source = alpha_source_specular;
+            }
+
+            if (b_emission == MATERIAL_COLOR_SRC_MATERIAL ||
+                b_ambient == MATERIAL_COLOR_SRC_MATERIAL) {
+                mstring_append_fmt(body,
+                                   "oB0 = vec4(backSceneAmbientColor, %s);\n",
+                                   b_alpha_source);
+
+                enum MaterialColorSource added_src =
+                    MATERIAL_COLOR_SRC_MATERIAL;
+                if (b_emission != MATERIAL_COLOR_SRC_MATERIAL) {
+                    added_src = b_emission;
+                } else if (b_ambient != MATERIAL_COLOR_SRC_MATERIAL) {
+                    added_src = b_ambient;
+                }
+                if (added_src != MATERIAL_COLOR_SRC_MATERIAL) {
+                    mstring_append_fmt(
+                        body, "oB0.rgb += %sbackMaterialEmissionColor;\n",
+                        vertex_color_factor(added_src));
+                }
+            } else {
+                mstring_append_fmt(
+                    body,
+                    "oB0 = vec4(%s.rgb + %sbackMaterialEmissionColor, %s);\n",
+                    b_emission == MATERIAL_COLOR_SRC_DIFFUSE ? "diffuse" :
+                                                               "specular",
+                    vertex_color_factor(b_ambient), b_alpha_source);
+            }
+
+            mstring_append(body, "oB1 = vec4(0.0, 0.0, 0.0, specular.a);\n");
+        }
+
         if (state->fixed_function.local_eye) {
             mstring_append(body,
                 "vec3 VPeye = normalize(eyePosition.xyz / eyePosition.w - tPosition.xyz / tPosition.w);\n"
@@ -348,6 +428,14 @@ GLSL_DEFINE(materialEmissionColor, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_CM_COL) ".xyz
                     i, i, i, i, i,
                     state->fixed_function.local_eye ? "VPeye" : "vec3(0.0, 0.0, 0.0)"
                 );
+                if (two_side) {
+                    // clang-format off
+                    mstring_append(
+                        body,
+                        "    float bNDotVP = max(0.0, dot(-tNormal, VP));\n"
+                        "    float bNDotHV = max(0.0, dot(-tNormal, halfVector));\n");
+                    // clang-format on
+                }
             }
 
             switch(state->fixed_function.light[i]) {
@@ -363,13 +451,21 @@ GLSL_DEFINE(materialEmissionColor, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_CM_COL) ".xyz
                     i);
                 if (state->fixed_function.local_eye) {
                     mstring_append(body,
-                        "    float nDotHV = max(0.0, dot(tNormal, normalize(lightDirection + VPeye)));\n"
+                        "    vec3 halfVector = normalize(lightDirection + VPeye);\n"
                     );
                 } else {
                     mstring_append_fmt(body,
-                        "    float nDotHV = max(0.0, dot(tNormal, lightInfiniteHalfVector[%d]));\n",
+                        "    vec3 halfVector = lightInfiniteHalfVector[%d];\n",
                         i
                     );
+                }
+                mstring_append(body,
+                    "    float nDotHV = max(0.0, dot(tNormal, halfVector));\n");
+                if (two_side) {
+                    mstring_append(
+                        body,
+                        "    float bNDotVP = max(0.0, dot(-tNormal, lightDirection));\n"
+                        "    float bNDotHV = max(0.0, dot(-tNormal, halfVector));\n");
                 }
                 break;
             case LIGHT_LOCAL:
@@ -448,40 +544,63 @@ GLSL_DEFINE(materialEmissionColor, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_CM_COL) ".xyz
             switch (state->fixed_function.diffuse_src) {
             case MATERIAL_COLOR_SRC_MATERIAL:
                 mstring_append(body,
-                               "    oD0.xyz += lightDiffuse;\n");
+                               "    oD0.rgb += lightDiffuse;\n");
                 break;
             case MATERIAL_COLOR_SRC_DIFFUSE:
                 mstring_append(body,
-                               "    oD0.xyz += diffuse.xyz * lightDiffuse;\n");
+                               "    oD0.rgb += diffuse.rgb * lightDiffuse;\n");
                 break;
             case MATERIAL_COLOR_SRC_SPECULAR:
                 mstring_append(body,
-                               "    oD0.xyz += specular.xyz * lightDiffuse;\n");
+                               "    oD0.rgb += specular.rgb * lightDiffuse;\n");
                 break;
             }
 
             switch (state->fixed_function.specular_src) {
             case MATERIAL_COLOR_SRC_MATERIAL:
                 mstring_append(body,
-                               "    oD1.xyz += lightSpecular;\n");
+                               "    oD1.rgb += lightSpecular;\n");
                 break;
             case MATERIAL_COLOR_SRC_DIFFUSE:
                 mstring_append(body,
-                               "    oD1.xyz += diffuse.xyz * lightSpecular;\n");
+                               "    oD1.rgb += diffuse.rgb * lightSpecular;\n");
                 break;
             case MATERIAL_COLOR_SRC_SPECULAR:
                 mstring_append(body,
-                               "    oD1.xyz += specular.xyz * lightSpecular;\n");
+                               "    oD1.rgb += specular.rgb * lightSpecular;\n");
                 break;
+            }
+
+            if (two_side) {
+                // clang-format off
+                mstring_append_fmt(
+                    body,
+                    "    float bPf = 0.0;\n"
+                    "    if (bNDotVP > 0.0 && bNDotHV > -specularParamsBack.x) {\n"
+                    "      float denom = specularParamsBack.y * bNDotHV + specularParamsBack.z;\n"
+                    "      if (denom == 0.0) {\n"
+                    "        bPf = 10000.0;\n"
+                    "      } else if (denom > 0.0) {\n"
+                    "        bPf = clamp((bNDotHV + specularParamsBack.x) / denom, 0.0, 10000.0);\n"
+                    "      }\n"
+                    "    }\n"
+                    "    oB0.rgb += %slightBackAmbientColor(%d) * attenuation;\n"
+                    "    oB0.rgb += %slightBackDiffuseColor(%d) * attenuation * bNDotVP;\n"
+                    "    oB1.rgb += %slightBackSpecularColor(%d) * attenuation * bPf;\n",
+                    vertex_color_factor(state->fixed_function.back_ambient_src), i,
+                    vertex_color_factor(state->fixed_function.back_diffuse_src), i,
+                    vertex_color_factor(state->fixed_function.back_specular_src), i);
+                // clang-format on
             }
 
             mstring_append(body, "  }\n"
                                  "}\n");
         }
 
-        /* TODO: Implement two-sided lighting */
-        mstring_append(body, "  oB0 = backDiffuse;\n");
-        mstring_append(body, "  oB1 = backSpecular;\n");
+        if (!two_side) {
+            mstring_append(body, "  oB0 = backDiffuse;\n");
+            mstring_append(body, "  oB1 = backSpecular;\n");
+        }
     }
 
     if (!state->specular_enable) {
@@ -491,14 +610,17 @@ GLSL_DEFINE(materialEmissionColor, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_CM_COL) ".xyz
         if (!state->separate_specular) {
             if (state->fixed_function.lighting) {
 				mstring_append(body,
-				               "  oD0.xyz += oD1.xyz;\n"
-				               "  oB0.xyz += oB1.xyz;\n"
+				               "  oD0.rgb += oD1.rgb;\n"
+				               "  oB0.rgb += oB1.rgb;\n"
 				);
             }
-			mstring_append(body,
-				           "  oD1 = specular;\n"
-				           "  oB1 = backSpecular;\n"
-			);
+            mstring_append(body, "  oD1 = specular;\n");
+            if (!two_side) {
+                mstring_append(body, "  oB1 = backSpecular;\n");
+            } else if (state->fixed_function.lighting) {
+                /* The front vertex specular color is passed through. */
+                mstring_append(body, "  oB1 = specular;\n");
+            }
         }
         if (state->ignore_specular_alpha) {
             mstring_append(body,

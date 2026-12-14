@@ -21,6 +21,7 @@ RUN apt-get update \
         bash \
         bison \
         bzip2 \
+        curl \
         flex \
         g++ \
         g++-multilib \

@@ -27,6 +27,14 @@
 
 DEF_UNIFORM_INFO_ARR(VshUniform, VSH_UNIFORM_DECL_X)
 
+static enum MaterialColorSource get_back_color_material_src(uint32_t csv0_c,
+                                                            uint32_t mask)
+{
+    unsigned int src = GET_MASK(csv0_c, mask);
+    assert(src <= MATERIAL_COLOR_SRC_SPECULAR);
+    return (enum MaterialColorSource)src;
+}
+
 static void set_fixed_function_vsh_state(PGRAPHState *pg,
                                          FixedFunctionVshState *state)
 {
@@ -71,6 +79,19 @@ static void set_fixed_function_vsh_state(PGRAPHState *pg,
 
     state->lighting =
         GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CSV0_C), NV_PGRAPH_CSV0_C_LIGHTING);
+    state->light_two_side = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CSV0_C),
+                                     NV_PGRAPH_CSV0_C_LIGHT_TWO_SIDE_ENABLE);
+    if (state->lighting && state->light_two_side) {
+        uint32_t csv0_c = pgraph_reg_r(pg, NV_PGRAPH_CSV0_C);
+        state->back_emission_src =
+            get_back_color_material_src(csv0_c, NV_PGRAPH_CSV0_C_BACK_EMISSION);
+        state->back_ambient_src =
+            get_back_color_material_src(csv0_c, NV_PGRAPH_CSV0_C_BACK_AMBIENT);
+        state->back_diffuse_src =
+            get_back_color_material_src(csv0_c, NV_PGRAPH_CSV0_C_BACK_DIFFUSE);
+        state->back_specular_src =
+            get_back_color_material_src(csv0_c, NV_PGRAPH_CSV0_C_BACK_SPECULAR);
+    }
     if (state->lighting) {
         for (int i = 0; i < NV2A_MAX_LIGHTS; i++) {
             state->light[i] =
@@ -424,8 +445,8 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
 
         if (state->ignore_specular_alpha) {
             mstring_append(body,
-                           "  vtxD1.w = 1.0;\n"
-                           "  vtxB1.w = 1.0;\n"
+                           "  vtxD1.a = 1.0;\n"
+                           "  vtxB1.a = 1.0;\n"
             );
         }
     } else {
@@ -507,10 +528,6 @@ void pgraph_glsl_set_vsh_uniform_values(PGRAPHState *pg, const VshState *state,
                                sizeof(pg->point_params),
                            "Uniform value size inconsistency");
         memcpy(values->pointParams, pg->point_params, sizeof(pg->point_params));
-    }
-
-    if (locs[VshUniform_material_alpha] != -1) {
-        values->material_alpha[0] = pg->material_alpha;
     }
 
     if (locs[VshUniform_inlineValue] != -1) {
