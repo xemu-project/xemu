@@ -40,6 +40,18 @@ git clone --recurse-submodules https://github.com/xemu-project/xemu.git
   not PowerShell. CI cross-builds from Linux via
   `./build.sh -p win64-cross` with `CROSSPREFIX`/`CROSSAR` set
   (`.github/workflows/build-windows.yml`).
+- Native MSYS2/MINGW64 recipe (verified on this fork): start from
+  `docs/devel/build-environment.rst` deps, plus
+  `mingw-w64-x86_64-{cmake,libsamplerate,python-yaml,vulkan-headers,curl}`.
+  `libnfs` does not exist in the mingw64 repo (configure disables it;
+  optional). SDL2 is provided by `mingw-w64-x86_64-sdl2-compat`.
+  Gotchas: (1) `configs/meson/windows.txt` sets `prefix='/qemu'`, which
+  meson rejects on Windows — pass a Windows-style prefix:
+  `./build.sh --prefix=C:/some/path`. (2) MSYS `tar` (`/usr/bin/tar`)
+  treats `C:/...` as a remote `host:path`; make `tar` resolve to bsdtar
+  first (`cp /mingw64/bin/bsdtar.exe /mingw64/bin/tar.exe`).
+  `warning: skipping symbolic link ... (source not built yet)` at
+  configure time is expected without Developer Mode on this fork.
 - Meson >= 1.5.0 required (`meson.build`); `configure` sets up `pyvenv/`.
 - Build tree path must contain no spaces or colons (`Makefile:4` errors out).
 - Windows clone gotcha: `--recurse-submodules` into a deep path (e.g. under
