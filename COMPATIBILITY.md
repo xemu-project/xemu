@@ -22,6 +22,11 @@ Sottosistemi (tag): `nv2a` (grafica, `hw/xbox/nv2a/`), `apu` (audio/DSP,
 `hw/xbox/mcpx/apu/`), `nvnet`, `input` (XID), `xbe` (loader/kernel), `hdd`
 (EEPROM/HDD), `ui` (menu xemu, `ui/xui/`), `other`.
 
+Per stato/versione dei titoli upstream esiste già il tracking su
+<https://xemu.app/#compatibility>; per segnalare un bug si usa il template
+*Title Issue* del repo (`.github/ISSUE_TEMPLATE/title-issue.yml`). Questa
+tabella tiene solo le verifiche fatte su questa fork, con il commit esatto.
+
 Verifiche di regressione collegate a ogni fix hardware:
 `make check-unit`, `make check-xbox`, e per la grafica la suite
 `nxdk_pgraph_tests` (vedi `AGENTS.md`).
