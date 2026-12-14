@@ -36,9 +36,14 @@
 #include "exec/log.h"
 
 static int g_use_hard_fpu;
+static bool g_have_flcr;
+static bool g_have_fsincos;
+
+#if defined(XBOX) && (defined(__x86_64__) || defined(__aarch64__))
+#include "ui/xemu-settings.h"
+#endif
 
 #if defined(XBOX) && defined(__x86_64__)
-#include "ui/xemu-settings.h"
 #define MAP_GEN_HELPER_SOFT_HARD(name) \
     (g_use_hard_fpu ? gen_helper_##name##__hard : gen_helper_##name##__soft)
 #define gen_helper_flds_FT0       MAP_GEN_HELPER_SOFT_HARD(flds_FT0)
@@ -1636,6 +1641,12 @@ static bool fpu_using_double_precision(DisasContext *s)
     return s->flags & HF_FPU_PC_MASK;
 }
 
+static bool fpu_use_inline(DisasContext *s)
+{
+    /* Unless the host can be told otherwise, inline ops round to nearest. */
+    return g_use_hard_fpu && (g_have_flcr || !(s->flags & HF_FPU_RC_MASK));
+}
+
 static void gen_movi_f32(DisasContext *s, TCGv_f32 ret, float arg)
 {
     tcg_gen_mov32i_f32(ret, tcg_constant_i32(*(uint32_t *)&arg));
@@ -1649,7 +1660,7 @@ static void gen_movi_f64(DisasContext *s, TCGv_f64 ret, double arg)
 static void gen_flcr(DisasContext *s)
 {
     /* TODO: Oversynchronized */
-    if (s->flcr_set) {
+    if (s->flcr_set || !g_have_flcr) {
         return;
     }
 
@@ -1732,25 +1743,25 @@ static void gen_flush_fp(DisasContext *s)
  * Ugly macros to handle soft FPU helper generation
  */
 #define GEN_HELPER_FALLBACK_v_v(func) do { \
-        if (!g_use_hard_fpu) { \
+        if (!fpu_use_inline(s)) { \
             gen_helper_ ## func(tcg_env); \
             return; \
         }} while(0)
 
 #define GEN_HELPER_FALLBACK_v_i(func, arg) do { \
-        if (!g_use_hard_fpu) { \
+        if (!fpu_use_inline(s)) { \
             gen_helper_ ## func(tcg_env, tcg_constant_i32(arg)); \
             return; \
         }} while(0)
 
 #define GEN_HELPER_FALLBACK_v_T(func, arg) do { \
-        if (!g_use_hard_fpu) { \
+        if (!fpu_use_inline(s)) { \
             gen_helper_ ## func(tcg_env, arg); \
             return; \
         }} while(0)
 
 #define GEN_HELPER_FALLBACK_T_v(func, arg) do { \
-        if (!g_use_hard_fpu) { \
+        if (!fpu_use_inline(s)) { \
             gen_helper_ ## func(arg, tcg_env); \
             return; \
         }} while(0)
@@ -1927,6 +1938,10 @@ static void gen_clear_fpus_c2(DisasContext *s)
 static void gen_fsin(DisasContext *s)
 {
     GEN_HELPER_FALLBACK_v_v(fsin);
+    if (!g_have_fsincos) {
+        gen_helper_fsin(tcg_env);
+        return;
+    }
     fp_pc_wrapper(gen_fsin)(s);
     gen_clear_fpus_c2(s); /* FIXME: Does not check range correctly */
 }
@@ -1934,13 +1949,17 @@ static void gen_fsin(DisasContext *s)
 static void gen_fcos(DisasContext *s)
 {
     GEN_HELPER_FALLBACK_v_v(fcos);
+    if (!g_have_fsincos) {
+        gen_helper_fcos(tcg_env);
+        return;
+    }
     fp_pc_wrapper(gen_fcos)(s);
     gen_clear_fpus_c2(s); /* FIXME: Does not check range correctly */
 }
 
 static void gen_helper_fp_arith_ST0_FT0(DisasContext *s, int op)
 {
-    if (g_use_hard_fpu) {
+    if (fpu_use_inline(s)) {
         fp_pc_wrapper(gen_helper_fp_arith_ST0_FT0)(s, op);
     } else {
         switch (op) {
@@ -1980,7 +1999,7 @@ static void gen_fcom_ST0_FT0(DisasContext *s)
 /* NOTE the exception in "r" op ordering */
 static void gen_helper_fp_arith_STN_ST0(DisasContext *s, int op, int opreg)
 {
-    if (g_use_hard_fpu) {
+    if (fpu_use_inline(s)) {
         fp_pc_wrapper(gen_helper_fp_arith_STN_ST0)(s, op, opreg);
     } else {
         TCGv_i32 tmp = tcg_constant_i32(opreg);
@@ -4231,8 +4250,10 @@ void tcg_x86_init(void)
     fpstt = tcg_global_mem_new_i32(tcg_env,
                                    offsetof(CPUX86State, fpstt), "fpstt");
 
-#if defined(XBOX) && defined(__x86_64__)
+#if defined(XBOX) && (defined(__x86_64__) || defined(__aarch64__))
     g_use_hard_fpu = g_config.perf.hard_fpu;
+    g_have_flcr = tcg_op_supported(INDEX_op_flcr, TCG_TYPE_I32, 0);
+    g_have_fsincos = tcg_op_supported(INDEX_op_sin_f64, TCG_TYPE_F64, 0);
 #endif
 }
 
