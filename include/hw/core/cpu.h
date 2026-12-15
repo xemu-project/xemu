@@ -386,6 +386,8 @@ typedef struct CPUNegativeOffsetState {
 #endif
     IcountDecr icount_decr;
     bool can_do_io;
+    /* Set when the vCPU may have changed anything but its register state */
+    bool spin_dirty;
 } CPUNegativeOffsetState;
 
 struct KVMState;
@@ -521,6 +523,9 @@ struct CPUState {
     uint32_t interrupt_request;
     int singlestep_enabled;
     int64_t icount_budget;
+    /* Busy-wait detection: TBs left to execute with CF_SPIN_PROBE */
+    uint32_t spin_budget;
+    struct CPUSpinState *spin;
     int64_t icount_extra;
     uint64_t random_seed;
     sigjmp_buf jmp_env;
@@ -1045,6 +1050,14 @@ static inline void cpu_set_pc(CPUState *cpu, vaddr addr)
  * Resets interrupts on the vCPU @cpu.
  */
 void cpu_reset_interrupt(CPUState *cpu, int mask);
+
+/**
+ * cpu_spin_notify:
+ *
+ * Tell vCPUs that are waiting in a detected busy-wait loop that state the
+ * guest may be polling changed without an interrupt being raised.
+ */
+void cpu_spin_notify(void);
 
 /**
  * cpu_exit:
