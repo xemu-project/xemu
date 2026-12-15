@@ -30,9 +30,15 @@
 #include "exec/icount.h"
 #include "system/replay.h"
 #include "system/cpus.h"
+#include "qemu/notify.h"
+#include "qemu/thread.h"
 
 #ifdef CONFIG_POSIX
 #include <pthread.h>
+#endif
+
+#ifdef CONFIG_DARWIN
+#include <sys/event.h>
 #endif
 
 #ifdef CONFIG_PPOLL
@@ -320,6 +326,79 @@ int qemu_timeout_ns_to_ms(int64_t ns)
 }
 
 
+#if defined(XBOX) && defined(CONFIG_DARWIN)
+/*
+ * Ordinary sleeps on macOS are coalesced, and return late by about half of
+ * the time asked for. A kqueue timer marked critical is only late by tens
+ * of microseconds. Sleep on one until shortly before a deadline and leave
+ * the remainder to be busy-waited.
+ *
+ * How long before the deadline to wake up follows how late the timer has
+ * recently been. Where it cannot be relied on, this degrades to busy-waiting
+ * all the way.
+ */
+#define XBOX_SLEEP_MARGIN_MIN_NS 100000
+#define XBOX_SLEEP_MARGIN_MAX_NS 1250000
+
+typedef struct XboxSleepState {
+    bool initialized;
+    int kq;
+    int64_t margin;
+    Notifier atexit;
+} XboxSleepState;
+
+static __thread XboxSleepState xbox_sleep_state;
+
+static void xbox_sleep_atexit(Notifier *n, void *unused)
+{
+    XboxSleepState *s = container_of(n, XboxSleepState, atexit);
+
+    if (s->kq >= 0) {
+        close(s->kq);
+    }
+}
+
+static void xbox_sleep_before(int64_t now, int64_t end)
+{
+    XboxSleepState *s = &xbox_sleep_state;
+    struct kevent ev;
+    int64_t target, late;
+
+    if (!s->initialized) {
+        s->initialized = true;
+        s->kq = kqueue();
+        s->margin = XBOX_SLEEP_MARGIN_MIN_NS;
+        s->atexit.notify = xbox_sleep_atexit;
+        qemu_thread_atexit_add(&s->atexit);
+        /* Setting up took time that the caller's reading does not include. */
+        now = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+    }
+
+    target = end - s->margin;
+    if (s->kq < 0 || target <= now) {
+        /* Not sleeping this time. Forget past lateness gradually. */
+        s->margin = MAX(s->margin - s->margin / 64, XBOX_SLEEP_MARGIN_MIN_NS);
+        return;
+    }
+
+    EV_SET(&ev, 0, EVFILT_TIMER, EV_ADD | EV_ONESHOT,
+           NOTE_NSECONDS | NOTE_CRITICAL, target - now, NULL);
+    if (kevent(s->kq, &ev, 1, &ev, 1, NULL) < 0) {
+        return;
+    }
+
+    /* Keep a decaying maximum of the lateness, with some headroom. */
+    late = qemu_clock_get_ns(QEMU_CLOCK_REALTIME) - target;
+    late = MAX(late + late / 4, XBOX_SLEEP_MARGIN_MIN_NS);
+    if (late > s->margin) {
+        s->margin = MIN(late, XBOX_SLEEP_MARGIN_MAX_NS);
+    } else {
+        s->margin -= (s->margin - late) / 64;
+    }
+}
+#endif
+
+
 /* qemu implementation of g_poll which uses a nanosecond timeout but is
  * otherwise identical to g_poll
  */
@@ -351,6 +430,10 @@ int qemu_poll_ns(GPollFD *fds, guint nfds, int64_t timeout)
     if ((0 < timeout) && (timeout < XBOX_BUSYWAIT_THRESHOLD_NS)) {
         int64_t now = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
         int64_t end = now + timeout;
+#ifdef CONFIG_DARWIN
+        xbox_sleep_before(now, end);
+        now = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+#endif
         while (now < end) {
             now = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
         }
