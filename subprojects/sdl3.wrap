@@ -1,6 +1,6 @@
 [wrap-git]
 url = https://github.com/libsdl-org/SDL
-revision = f00dc919ca35b9756316e86c4777392de442f9b2
+revision = 4efb4a0d95e8187a77f2574d197e6843e483c5bf
 depth = 1
 method = cmake
 

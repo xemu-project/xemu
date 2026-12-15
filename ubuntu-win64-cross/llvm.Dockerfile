@@ -17,6 +17,7 @@ RUN apt-get update \
         autopoint \
         bison \
         build-essential \
+        curl \
         flex \
         gettext \
         gperf \

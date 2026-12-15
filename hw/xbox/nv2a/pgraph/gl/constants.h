@@ -83,8 +83,7 @@ static const GLenum pgraph_blend_equation_gl_map[] = {
     GL_FUNC_ADD,
 };
 
-/* FIXME
-static const GLenum pgraph_blend_logicop_map[] = {
+static const GLenum pgraph_blend_logicop_gl_map[] = {
     GL_CLEAR,
     GL_AND,
     GL_AND_REVERSE,
@@ -102,7 +101,6 @@ static const GLenum pgraph_blend_logicop_map[] = {
     GL_NAND,
     GL_SET,
 };
-*/
 
 static const GLenum pgraph_cull_face_gl_map[] = {
     0,
@@ -260,9 +258,13 @@ static const ColorFormatInfo kelvin_color_format_gl_map[66] = {
     [NV097_SET_TEXTURE_FORMAT_COLOR_SZ_Y16] =
         {2, false, GL_RG8, GL_RG, GL_UNSIGNED_BYTE,
          {GL_ONE, GL_GREEN, GL_RED, GL_ONE}},
+    [NV097_SET_TEXTURE_FORMAT_COLOR_SZ_YB_16_YA_16] =
+        {4, false, GL_RG16, GL_RG, GL_UNSIGNED_SHORT},
     [NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_Y16] =
         {2, true, GL_RG8, GL_RG, GL_UNSIGNED_BYTE,
          {GL_ONE, GL_GREEN, GL_RED, GL_ONE}},
+    [NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_YB16YA16] =
+        {4, true, GL_RG16, GL_RG, GL_UNSIGNED_SHORT},
     [NV097_SET_TEXTURE_FORMAT_COLOR_SZ_A8B8G8R8] =
         {4, false, GL_RGBA8, GL_RGBA, GL_UNSIGNED_INT_8_8_8_8_REV},
     [NV097_SET_TEXTURE_FORMAT_COLOR_SZ_B8G8R8A8] =
