@@ -29,3 +29,6 @@ jobs:
   coverage:
     name: Coverage
     uses: ./.github/workflows/coverage.yml
+    permissions:
+      contents: read
+      id-token: write

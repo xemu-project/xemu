@@ -3,8 +3,11 @@ name: Coverage
 on:
   workflow_call:
 
+# The caller has to grant these too. id-token is for the upload to Codecov,
+# which authenticates with OIDC.
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   coverage:
@@ -138,3 +141,17 @@ jobs:
       with:
         name: coverage
         path: coverage
+    # No token is needed: the upload authenticates with OIDC, and for a pull
+    # request from a fork, which cannot, Codecov takes the report without.
+    # Where Codecov refuses an upload, as from a fork it does not know, that
+    # must not fail the job. The search and the plugins are disabled because
+    # the action would otherwise run gcov itself and send every file that
+    # looks like a coverage report.
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      continue-on-error: true
+      with:
+        use_oidc: true
+        files: coverage/cobertura.xml
+        disable_search: true
+        plugins: noop
