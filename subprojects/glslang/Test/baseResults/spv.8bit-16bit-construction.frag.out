@@ -1,0 +1,8 @@
+spv.8bit-16bit-construction.frag
+ERROR: 0:21: 'constructor' : can't convert 
+ERROR: 0:21: ' temp float16_t' : cannot construct with these arguments 
+ERROR: 0:21: 'assign' :  cannot convert from ' const float' to 'layout( column_major std430) buffer float16_t'
+ERROR: 3 compilation errors.  No code generated.
+
+
+SPIR-V is not generated for failed compile or link
