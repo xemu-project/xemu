@@ -381,7 +381,6 @@ static void init_renderer(PGRAPHState *pg)
     static const CONFIG_DISPLAY_RENDERER fallback_order[] = {
         CONFIG_DISPLAY_RENDERER_OPENGL,
         CONFIG_DISPLAY_RENDERER_VULKAN,
-        CONFIG_DISPLAY_RENDERER_NULL,
     };
     CONFIG_DISPLAY_RENDERER failed = g_config.display.renderer;
 
