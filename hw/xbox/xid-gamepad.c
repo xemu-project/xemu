@@ -20,6 +20,7 @@
  */
 
 #include "xid.h"
+#include "qemu/timer.h"
 
 // #define DEBUG_XID
 #ifdef DEBUG_XID
@@ -32,12 +33,6 @@
 
 #define GAMEPAD_IN_ENDPOINT_ID 0x02
 #define GAMEPAD_OUT_ENDPOINT_ID 0x02
-
-/*
- * FORK TEST: endpoint polling interval in USB frames (1 frame = 1 ms at full
- * speed). Stock xemu uses 4 (250 Hz). Set back to 4 and rebuild to compare.
- */
-#define XID_GAMEPAD_BINTERVAL 1
 
 #define USB_XID(obj) \
     OBJECT_CHECK(USBXIDGamepadState, (obj), TYPE_USB_XID_GAMEPAD)
@@ -56,13 +51,13 @@ static const USBDescIface desc_iface_xbox_gamepad = {
                 .bEndpointAddress = USB_DIR_IN | GAMEPAD_IN_ENDPOINT_ID,
                 .bmAttributes = USB_ENDPOINT_XFER_INT,
                 .wMaxPacketSize = 0x20,
-                .bInterval = XID_GAMEPAD_BINTERVAL,
+                .bInterval = 4,
             },
             {
                 .bEndpointAddress = USB_DIR_OUT | GAMEPAD_OUT_ENDPOINT_ID,
                 .bmAttributes = USB_ENDPOINT_XFER_INT,
                 .wMaxPacketSize = 0x20,
-                .bInterval = XID_GAMEPAD_BINTERVAL,
+                .bInterval = 4,
             },
         },
 };
@@ -132,6 +127,29 @@ static const XIDDesc desc_xid_xbox_gamepad_s = {
     .wAlternateProductIds = { 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF },
 };
 
+/*
+ * FORK TEST: report how often the guest polls the pad and how often the
+ * report contents actually differ. Assumes one active pad.
+ */
+static void pad_rate_dbg(USBXIDGamepadState *s)
+{
+    static int64_t t0;
+    static uint32_t polls, changes;
+    static uint8_t last[32];
+    int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
+
+    polls++;
+    if (memcmp(last, &s->in_state, s->in_state.bLength)) {
+        changes++;
+        memcpy(last, &s->in_state, s->in_state.bLength);
+    }
+    if (now - t0 >= 1000) {
+        fprintf(stderr, "[pad-xid] polls/s=%u distinct/s=%u\n", polls, changes);
+        polls = changes = 0;
+        t0 = now;
+    }
+}
+
 static void usb_xid_gamepad_handle_data(USBDevice *dev, USBPacket *p)
 {
     USBXIDGamepadState *s = DO_UPCAST(USBXIDGamepadState, dev, dev);
@@ -143,6 +161,7 @@ static void usb_xid_gamepad_handle_data(USBDevice *dev, USBPacket *p)
     case USB_TOKEN_IN:
         if (p->ep->nr == GAMEPAD_IN_ENDPOINT_ID) {
             update_input(s);
+            pad_rate_dbg(s);
             usb_packet_copy(p, &s->in_state, s->in_state.bLength);
         } else {
             assert(!"Invalid GAMEPAD_IN_ENDPOINT_ID");
