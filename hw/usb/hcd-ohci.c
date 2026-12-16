@@ -61,6 +61,20 @@ static struct {
     } ed[OHCI_PAD_DBG_ED];
 } pad_dbg[OHCI_PAD_DBG_CTRL];
 
+/*
+ * Outcome of each visit to the pad ED (en == 2), per report period:
+ *   ok      TD serviced and retired cleanly (the pad handler ran)
+ *   skipped ED had a TD queued but was halted (H) or skipped (K)
+ *   halted  TD ended in an error that halted the ED
+ *   blocked service stopped without retiring (NAK, async, too many pending)
+ *   wdh     done-head writebacks (WDH interrupts raised), whole controller
+ */
+#if OHCI_PAD_DBG
+static struct {
+    unsigned ok, skipped, halted, blocked, wdh;
+} pad_ctr;
+#endif
+
 static int pad_dbg_ctrl(OHCIState *o)
 {
     int i;
@@ -1199,6 +1213,12 @@ static int ohci_service_ed_list(OHCIState *ohci, uint32_t head)
 
         if ((ed.head & OHCI_ED_H) || (ed.flags & OHCI_ED_K)) {
             uint32_t addr;
+#if OHCI_PAD_DBG
+            if (OHCI_BM(ed.flags, ED_EN) == 2 &&
+                (ed.head & OHCI_DPTR_MASK) != ed.tail) {
+                pad_ctr.skipped++;
+            }
+#endif
             /* Cancel pending packets for ED that have been paused. */
             addr = ed.head & OHCI_DPTR_MASK;
             if (ohci->async_td && addr == ohci->async_td) {
@@ -1223,7 +1243,19 @@ static int ohci_service_ed_list(OHCIState *ohci, uint32_t head)
             active = 1;
 
             if ((ed.flags & OHCI_ED_F) == 0) {
-                if (ohci_service_td(ohci, &ed)) {
+                int r = ohci_service_td(ohci, &ed);
+#if OHCI_PAD_DBG
+                if (OHCI_BM(ed.flags, ED_EN) == 2) {
+                    if (!r) {
+                        pad_ctr.ok++;
+                    } else if (ed.head & OHCI_ED_H) {
+                        pad_ctr.halted++;
+                    } else {
+                        pad_ctr.blocked++;
+                    }
+                }
+#endif
+                if (r) {
                     break;
                 }
             } else {
@@ -1358,6 +1390,11 @@ static void ohci_frame_boundary(void *opaque)
                         le[i].slots, le[i].mask,
                         (unsigned long long)vis, (unsigned long long)pend);
             }
+            fprintf(stderr,
+                    "[pad-ohci] ok=%u skipped=%u halted=%u blocked=%u wdh=%u\n",
+                    pad_ctr.ok, pad_ctr.skipped, pad_ctr.halted,
+                    pad_ctr.blocked, pad_ctr.wdh);
+            memset(&pad_ctr, 0, sizeof(pad_ctr));
             memset(pad_dbg[c].ed, 0, sizeof(pad_dbg[c].ed));
             pad_dbg[c].frames = 0;
         }
@@ -1403,6 +1440,9 @@ static void ohci_frame_boundary(void *opaque)
         hcca.done = cpu_to_le32(ohci->done);
         ohci->done = 0;
         ohci->done_count = 7;
+#if OHCI_PAD_DBG
+        pad_ctr.wdh++;
+#endif
         ohci_set_interrupt(ohci, OHCI_INTR_WD);
     }
 
