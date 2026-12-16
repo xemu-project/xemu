@@ -44,24 +44,28 @@
 #define ED_LINK_LIMIT 32
 
 /*
- * FORK TEST: per-controller view of the gamepad's interrupt-IN endpoint
- * (endpoint 2, direction IN). Set to 0 to disable the stderr output.
+ * FORK TEST: debug view of the guest's OHCI periodic schedule.
+ * Set OHCI_PAD_DBG to 0 to disable the stderr output.
  */
 #define OHCI_PAD_DBG 1
-#define OHCI_PAD_DBG_MAX 4
+#define OHCI_PAD_DBG_CTRL 4
+#define OHCI_PAD_DBG_ED 16
 
 static struct {
     OHCIState *owner;
-    uint64_t visited;   /* times the pad ED was reached in a periodic list */
-    uint64_t pending;   /* of those, times a TD was queued on it           */
-    unsigned frames;    /* frames since last report                        */
-} pad_dbg[OHCI_PAD_DBG_MAX];
+    unsigned frames;            /* frames since last report */
+    struct {
+        uint32_t addr;          /* ED address, 0 = unused entry          */
+        uint64_t visited;       /* times this ED was reached for service */
+        uint64_t pending;       /* of those, times a TD was queued on it */
+    } ed[OHCI_PAD_DBG_ED];
+} pad_dbg[OHCI_PAD_DBG_CTRL];
 
-static int pad_dbg_idx(OHCIState *o)
+static int pad_dbg_ctrl(OHCIState *o)
 {
     int i;
 
-    for (i = 0; i < OHCI_PAD_DBG_MAX; i++) {
+    for (i = 0; i < OHCI_PAD_DBG_CTRL; i++) {
         if (pad_dbg[i].owner == o) {
             return i;
         }
@@ -71,6 +75,32 @@ static int pad_dbg_idx(OHCIState *o)
         }
     }
     return -1;
+}
+
+static void pad_dbg_visit(OHCIState *o, uint32_t addr, bool pending)
+{
+    int c = pad_dbg_ctrl(o);
+    int i;
+
+    if (c < 0) {
+        return;
+    }
+    for (i = 0; i < OHCI_PAD_DBG_ED; i++) {
+        if (pad_dbg[c].ed[i].addr == addr) {
+            break;
+        }
+        if (!pad_dbg[c].ed[i].addr) {
+            pad_dbg[c].ed[i].addr = addr;
+            break;
+        }
+    }
+    if (i == OHCI_PAD_DBG_ED) {
+        return;
+    }
+    pad_dbg[c].ed[i].visited++;
+    if (pending) {
+        pad_dbg[c].ed[i].pending++;
+    }
 }
 
 static int64_t usb_frame_time;
@@ -1162,16 +1192,8 @@ static int ohci_service_ed_list(OHCIState *ohci, uint32_t head)
         next_ed = ed.next & OHCI_DPTR_MASK;
 
 #if OHCI_PAD_DBG
-        if (OHCI_BM(ed.flags, ED_EN) == 2 &&
-            OHCI_BM(ed.flags, ED_D) == OHCI_TD_DIR_IN &&
-            !(ed.flags & OHCI_ED_K) && !(ed.head & OHCI_ED_H)) {
-            int pi = pad_dbg_idx(ohci);
-            if (pi >= 0) {
-                pad_dbg[pi].visited++;
-                if ((ed.head & OHCI_DPTR_MASK) != ed.tail) {
-                    pad_dbg[pi].pending++;
-                }
-            }
+        if (OHCI_BM(ed.flags, ED_EN) != 0) {
+            pad_dbg_visit(ohci, cur, (ed.head & OHCI_DPTR_MASK) != ed.tail);
         }
 #endif
 
@@ -1269,12 +1291,17 @@ static void ohci_frame_boundary(void *opaque)
 
 #if OHCI_PAD_DBG
     {
-        int pi = pad_dbg_idx(ohci);
+        int c = pad_dbg_ctrl(ohci);
 
-        if (pi >= 0 && ++pad_dbg[pi].frames >= 1000) {
-            uint32_t mask = 0;
-            int n;
+        if (c >= 0 && ++pad_dbg[c].frames >= 1000) {
+            struct {
+                uint32_t addr, flags, head, mask;
+                int slots;
+            } le[OHCI_PAD_DBG_ED];
+            int ne = 0;
+            int n, i;
 
+            memset(le, 0, sizeof(le));
             for (n = 0; n < 32; n++) {
                 uint32_t a = le32_to_cpu(hcca.intr[n]) & OHCI_EDPTR_MASK;
                 uint32_t g;
@@ -1285,25 +1312,54 @@ static void ohci_frame_boundary(void *opaque)
                     if (ohci_read_ed(ohci, a, &pe)) {
                         break;
                     }
-                    if (OHCI_BM(pe.flags, ED_EN) == 2 &&
-                        OHCI_BM(pe.flags, ED_D) == OHCI_TD_DIR_IN) {
-                        mask |= 1u << n;
+                    for (i = 0; i < ne; i++) {
+                        if (le[i].addr == a) {
+                            break;
+                        }
+                    }
+                    if (i == ne && ne < OHCI_PAD_DBG_ED) {
+                        le[ne].addr = a;
+                        le[ne].flags = pe.flags;
+                        le[ne].head = pe.head;
+                        ne++;
+                    }
+                    if (i < ne) {
+                        le[i].slots++;
+                        le[i].mask |= 1u << n;
                     }
                     a = pe.next & OHCI_DPTR_MASK;
                 }
             }
-            if (mask || pad_dbg[pi].visited) {
+            fprintf(stderr,
+                    "[ohci-ed] ctrl=%d ctl=%08x hcca=%08x frame=%u eds=%d\n",
+                    c, ohci->ctl, ohci->hcca, (unsigned)ohci->frame_number,
+                    ne);
+            for (i = 0; i < ne; i++) {
+                uint64_t vis = 0;
+                uint64_t pend = 0;
+                int j;
+
+                for (j = 0; j < OHCI_PAD_DBG_ED; j++) {
+                    if (pad_dbg[c].ed[j].addr == le[i].addr) {
+                        vis = pad_dbg[c].ed[j].visited;
+                        pend = pad_dbg[c].ed[j].pending;
+                        break;
+                    }
+                }
                 fprintf(stderr,
-                        "[ohci-pad] ctrl=%d slotmask=%08x visited=%llu "
-                        "pending=%llu (per %u frames)\n",
-                        pi, mask,
-                        (unsigned long long)pad_dbg[pi].visited,
-                        (unsigned long long)pad_dbg[pi].pending,
-                        pad_dbg[pi].frames);
+                        "[ohci-ed]   ed=%08x fa=%u en=%u dir=%u k=%u h=%u "
+                        "slots=%d mask=%08x visited=%llu pending=%llu\n",
+                        le[i].addr,
+                        (unsigned)OHCI_BM(le[i].flags, ED_FA),
+                        (unsigned)OHCI_BM(le[i].flags, ED_EN),
+                        (unsigned)OHCI_BM(le[i].flags, ED_D),
+                        !!(le[i].flags & OHCI_ED_K),
+                        !!(le[i].head & OHCI_ED_H),
+                        le[i].slots, le[i].mask,
+                        (unsigned long long)vis, (unsigned long long)pend);
             }
-            pad_dbg[pi].visited = 0;
-            pad_dbg[pi].pending = 0;
-            pad_dbg[pi].frames = 0;
+            memset(pad_dbg[c].ed, 0, sizeof(pad_dbg[c].ed));
+            pad_dbg[c].frames = 0;
         }
     }
 #endif
@@ -1369,6 +1425,9 @@ static void ohci_frame_boundary(void *opaque)
 static int ohci_bus_start(OHCIState *ohci)
 {
     trace_usb_ohci_start(ohci->name);
+#if OHCI_PAD_DBG
+    fprintf(stderr, "[ohci-ed] bus start: %s\n", ohci->name);
+#endif
     /*
      * Delay the first SOF event by one frame time as linux driver is
      * not ready to receive it and can meet some race conditions
