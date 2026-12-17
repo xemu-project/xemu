@@ -129,6 +129,13 @@ bool xbox_eeprom_generate(const char *file, XboxEEPROMVersion ver) {
     "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xC4\xFF\xFF\xFF", 44);
     *(uint32_t*)(e.user_section + 0x2C) = cpu_to_le32(1);
 
+    // Video flags (EEPROM offset 0x94): widescreen + 480p + 720p enabled.
+    // Add 0x00040000 for 1080i if wanted.
+    *(uint32_t*)(e.user_section + 0x30) =
+        cpu_to_le32(0x00010000 |   // widescreen (16:9)
+                    0x00080000 |   // 480p
+                    0x00020000);   // 720p
+
     // update checksums
     e.checksum = cpu_to_le32(xbox_eeprom_crc(e.serial, 0x2C));
     e.user_checksum = cpu_to_le32(xbox_eeprom_crc(e.user_section, 0x5C));
