@@ -43,80 +43,6 @@
 
 #define ED_LINK_LIMIT 32
 
-/*
- * FORK TEST: debug view of the guest's OHCI periodic schedule.
- * Set OHCI_PAD_DBG to 0 to disable the stderr output.
- */
-#define OHCI_PAD_DBG 1
-#define OHCI_PAD_DBG_CTRL 4
-#define OHCI_PAD_DBG_ED 16
-
-static struct {
-    OHCIState *owner;
-    unsigned frames;            /* frames since last report */
-    struct {
-        uint32_t addr;          /* ED address, 0 = unused entry          */
-        uint64_t visited;       /* times this ED was reached for service */
-        uint64_t pending;       /* of those, times a TD was queued on it */
-    } ed[OHCI_PAD_DBG_ED];
-} pad_dbg[OHCI_PAD_DBG_CTRL];
-
-/*
- * Outcome of each visit to the pad ED (en == 2), per report period:
- *   ok      TD serviced and retired cleanly (the pad handler ran)
- *   skipped ED had a TD queued but was halted (H) or skipped (K)
- *   halted  TD ended in an error that halted the ED
- *   blocked service stopped without retiring (NAK, async, too many pending)
- *   wdh     done-head writebacks (WDH interrupts raised), whole controller
- */
-#if OHCI_PAD_DBG
-static struct {
-    unsigned ok, skipped, halted, blocked, wdh;
-} pad_ctr;
-#endif
-
-static int pad_dbg_ctrl(OHCIState *o)
-{
-    int i;
-
-    for (i = 0; i < OHCI_PAD_DBG_CTRL; i++) {
-        if (pad_dbg[i].owner == o) {
-            return i;
-        }
-        if (!pad_dbg[i].owner) {
-            pad_dbg[i].owner = o;
-            return i;
-        }
-    }
-    return -1;
-}
-
-static void pad_dbg_visit(OHCIState *o, uint32_t addr, bool pending)
-{
-    int c = pad_dbg_ctrl(o);
-    int i;
-
-    if (c < 0) {
-        return;
-    }
-    for (i = 0; i < OHCI_PAD_DBG_ED; i++) {
-        if (pad_dbg[c].ed[i].addr == addr) {
-            break;
-        }
-        if (!pad_dbg[c].ed[i].addr) {
-            pad_dbg[c].ed[i].addr = addr;
-            break;
-        }
-    }
-    if (i == OHCI_PAD_DBG_ED) {
-        return;
-    }
-    pad_dbg[c].ed[i].visited++;
-    if (pending) {
-        pad_dbg[c].ed[i].pending++;
-    }
-}
-
 static int64_t usb_frame_time;
 static int64_t usb_bit_time;
 
@@ -1205,20 +1131,8 @@ static int ohci_service_ed_list(OHCIState *ohci, uint32_t head)
 
         next_ed = ed.next & OHCI_DPTR_MASK;
 
-#if OHCI_PAD_DBG
-        if (OHCI_BM(ed.flags, ED_EN) != 0) {
-            pad_dbg_visit(ohci, cur, (ed.head & OHCI_DPTR_MASK) != ed.tail);
-        }
-#endif
-
         if ((ed.head & OHCI_ED_H) || (ed.flags & OHCI_ED_K)) {
             uint32_t addr;
-#if OHCI_PAD_DBG
-            if (OHCI_BM(ed.flags, ED_EN) == 2 &&
-                (ed.head & OHCI_DPTR_MASK) != ed.tail) {
-                pad_ctr.skipped++;
-            }
-#endif
             /* Cancel pending packets for ED that have been paused. */
             addr = ed.head & OHCI_DPTR_MASK;
             if (ohci->async_td && addr == ohci->async_td) {
@@ -1243,19 +1157,7 @@ static int ohci_service_ed_list(OHCIState *ohci, uint32_t head)
             active = 1;
 
             if ((ed.flags & OHCI_ED_F) == 0) {
-                int r = ohci_service_td(ohci, &ed);
-#if OHCI_PAD_DBG
-                if (OHCI_BM(ed.flags, ED_EN) == 2) {
-                    if (!r) {
-                        pad_ctr.ok++;
-                    } else if (ed.head & OHCI_ED_H) {
-                        pad_ctr.halted++;
-                    } else {
-                        pad_ctr.blocked++;
-                    }
-                }
-#endif
-                if (r) {
+                if (ohci_service_td(ohci, &ed)) {
                     break;
                 }
             } else {
@@ -1321,86 +1223,6 @@ static void ohci_frame_boundary(void *opaque)
         return;
     }
 
-#if OHCI_PAD_DBG
-    {
-        int c = pad_dbg_ctrl(ohci);
-
-        if (c >= 0 && ++pad_dbg[c].frames >= 1000) {
-            struct {
-                uint32_t addr, flags, head, mask;
-                int slots;
-            } le[OHCI_PAD_DBG_ED];
-            int ne = 0;
-            int n, i;
-
-            memset(le, 0, sizeof(le));
-            for (n = 0; n < 32; n++) {
-                uint32_t a = le32_to_cpu(hcca.intr[n]) & OHCI_EDPTR_MASK;
-                uint32_t g;
-
-                for (g = 0; a && g < ED_LINK_LIMIT; g++) {
-                    struct ohci_ed pe;
-
-                    if (ohci_read_ed(ohci, a, &pe)) {
-                        break;
-                    }
-                    for (i = 0; i < ne; i++) {
-                        if (le[i].addr == a) {
-                            break;
-                        }
-                    }
-                    if (i == ne && ne < OHCI_PAD_DBG_ED) {
-                        le[ne].addr = a;
-                        le[ne].flags = pe.flags;
-                        le[ne].head = pe.head;
-                        ne++;
-                    }
-                    if (i < ne) {
-                        le[i].slots++;
-                        le[i].mask |= 1u << n;
-                    }
-                    a = pe.next & OHCI_DPTR_MASK;
-                }
-            }
-            fprintf(stderr,
-                    "[ohci-ed] ctrl=%d ctl=%08x hcca=%08x frame=%u eds=%d\n",
-                    c, ohci->ctl, ohci->hcca, (unsigned)ohci->frame_number,
-                    ne);
-            for (i = 0; i < ne; i++) {
-                uint64_t vis = 0;
-                uint64_t pend = 0;
-                int j;
-
-                for (j = 0; j < OHCI_PAD_DBG_ED; j++) {
-                    if (pad_dbg[c].ed[j].addr == le[i].addr) {
-                        vis = pad_dbg[c].ed[j].visited;
-                        pend = pad_dbg[c].ed[j].pending;
-                        break;
-                    }
-                }
-                fprintf(stderr,
-                        "[ohci-ed]   ed=%08x fa=%u en=%u dir=%u k=%u h=%u "
-                        "slots=%d mask=%08x visited=%llu pending=%llu\n",
-                        le[i].addr,
-                        (unsigned)OHCI_BM(le[i].flags, ED_FA),
-                        (unsigned)OHCI_BM(le[i].flags, ED_EN),
-                        (unsigned)OHCI_BM(le[i].flags, ED_D),
-                        !!(le[i].flags & OHCI_ED_K),
-                        !!(le[i].head & OHCI_ED_H),
-                        le[i].slots, le[i].mask,
-                        (unsigned long long)vis, (unsigned long long)pend);
-            }
-            fprintf(stderr,
-                    "[pad-ohci] ok=%u skipped=%u halted=%u blocked=%u wdh=%u\n",
-                    pad_ctr.ok, pad_ctr.skipped, pad_ctr.halted,
-                    pad_ctr.blocked, pad_ctr.wdh);
-            memset(&pad_ctr, 0, sizeof(pad_ctr));
-            memset(pad_dbg[c].ed, 0, sizeof(pad_dbg[c].ed));
-            pad_dbg[c].frames = 0;
-        }
-    }
-#endif
-
     /* Process all the lists at the end of the frame */
     if (ohci->ctl & OHCI_CTL_PLE) {
         int n;
@@ -1440,9 +1262,6 @@ static void ohci_frame_boundary(void *opaque)
         hcca.done = cpu_to_le32(ohci->done);
         ohci->done = 0;
         ohci->done_count = 7;
-#if OHCI_PAD_DBG
-        pad_ctr.wdh++;
-#endif
         ohci_set_interrupt(ohci, OHCI_INTR_WD);
     }
 
@@ -1465,9 +1284,6 @@ static void ohci_frame_boundary(void *opaque)
 static int ohci_bus_start(OHCIState *ohci)
 {
     trace_usb_ohci_start(ohci->name);
-#if OHCI_PAD_DBG
-    fprintf(stderr, "[ohci-ed] bus start: %s\n", ohci->name);
-#endif
     /*
      * Delay the first SOF event by one frame time as linux driver is
      * not ready to receive it and can meet some race conditions
