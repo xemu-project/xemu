@@ -105,20 +105,24 @@ bool xbox_eeprom_generate(const char *file, XboxEEPROMVersion ver) {
     memcpy(e.mac, "\x00\x50\xF2", 3);
     qcrypto_random_bytes(e.mac + 3, sizeof(e.mac) - 3, &error_fatal);
 
-    // Generate a realistic Xbox serial number (LNNNNNNYWWFF)
+    // Generate a realistic Xbox serial number (LNNNNNNYWWFF, 12 digits)
     {
         static const char *factories[] = { "02", "03", "05", "06" };
-        int factory_idx = g_random_int_range(0, 4);
-        int year   = g_random_int_range(1, 6);   // 2001-2005
-        int week   = g_random_int_range(1, 53);  // 01-52
-        int line   = g_random_int_range(1, 10);  // 1-9
-        int unit   = g_random_int_range(1, 1000000);
+        G_STATIC_ASSERT(sizeof(e.serial) == 12);
 
-        snprintf((char *)e.serial, sizeof(e.serial) + 1,
-                 "%1d%06d%1d%02d%s",
-                 line, unit, year, week, factories[factory_idx]);
+        int factory  = g_random_int_range(0, 4);
+        int year     = g_random_int_range(1, 6);          // 1..5 -> 2001..2005
+        int week_min = (year == 1) ? 30 : 1;              // launch was Nov 2001
+        int week     = g_random_int_range(week_min, 53);  // up to 52
+        int line     = g_random_int_range(1, 10);         // 1..9
+        int unit     = g_random_int_range(1, 1000000);    // 000001..999999
+
+        char buf[13];                                     // 12 digits + NUL
+        snprintf(buf, sizeof(buf), "%1d%06d%1d%02d%s",
+                 line, unit, year, week, factories[factory]);
+        memcpy(e.serial, buf, sizeof(e.serial));          // field has no NUL
     }
-    
+
     // FIXME: temporarily set default London (GMT+0) time zone and English language
     memcpy(e.user_section, "\x00\x00\x00\x00\x47\x4D\x54\x00\x42\x53\x54\x00" \
     "\x00\x00\x00\x00\x00\x00\x00\x00\x0A\x05\x00\x02\x03\x05\x00\x01\x00\x00" \
