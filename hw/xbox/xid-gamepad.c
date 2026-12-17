@@ -137,7 +137,6 @@ static void usb_xid_gamepad_handle_data(USBDevice *dev, USBPacket *p)
     case USB_TOKEN_IN:
         if (p->ep->nr == GAMEPAD_IN_ENDPOINT_ID) {
             update_input(s);
-            pad_rate_dbg(s);
             usb_packet_copy(p, &s->in_state, s->in_state.bLength);
         } else {
             assert(!"Invalid GAMEPAD_IN_ENDPOINT_ID");
