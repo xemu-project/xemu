@@ -20,7 +20,6 @@
  */
 
 #include "xid.h"
-#include "qemu/timer.h"
 
 // #define DEBUG_XID
 #ifdef DEBUG_XID
@@ -126,29 +125,6 @@ static const XIDDesc desc_xid_xbox_gamepad_s = {
     .bMaxOutputReportSize = 6,
     .wAlternateProductIds = { 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF },
 };
-
-/*
- * FORK TEST: report how often the guest polls the pad and how often the
- * report contents actually differ. Assumes one active pad.
- */
-static void pad_rate_dbg(USBXIDGamepadState *s)
-{
-    static int64_t t0;
-    static uint32_t polls, changes;
-    static uint8_t last[32];
-    int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
-
-    polls++;
-    if (memcmp(last, &s->in_state, s->in_state.bLength)) {
-        changes++;
-        memcpy(last, &s->in_state, s->in_state.bLength);
-    }
-    if (now - t0 >= 1000) {
-        fprintf(stderr, "[pad-xid] polls/s=%u distinct/s=%u\n", polls, changes);
-        polls = changes = 0;
-        t0 = now;
-    }
-}
 
 static void usb_xid_gamepad_handle_data(USBDevice *dev, USBPacket *p)
 {
