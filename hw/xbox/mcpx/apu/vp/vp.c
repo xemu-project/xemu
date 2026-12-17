@@ -1106,7 +1106,10 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
             }
         } else {
             if (loop) {
-                cbo = lbo;
+                /* An LBO past EBO would leave CBO beyond the end, where no
+                 * sample is ever read and the voice stalls. Hardware behavior
+                 * here is unverified; restart from the start of the buffer. */
+                cbo = lbo <= ebo ? lbo : 0;
             } else {
                 cbo = ebo;
                 voice_off(d, v);
