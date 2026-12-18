@@ -227,9 +227,17 @@ int qemu_thread_get_affinity(QemuThread *thread, unsigned long **host_cpus,
  * logical CPUs (SMT siblings included). Call once, from the main thread,
  * early in startup.
  *
+ * The core is the best one allowed: on hybrid CPUs a P-core (highest
+ * capacity/EfficiencyClass), then the one with the largest L3 cache (the
+ * 3D V-Cache CCD of a dual-CCD Ryzen X3D), then the highest frequency on
+ * Linux or the highest-numbered core on Windows. Set the environment variable
+ * XEMU_EXCLUSIVE_CORE_PREFER=freq to ignore the L3 size.
+ *
  * Threads created through qemu_thread_create() keep off the core, including
  * ones created by the thread that later claims it (Linux threads would
- * otherwise inherit that thread's single-CPU mask).
+ * otherwise inherit that thread's single-CPU mask). Affinity set explicitly
+ * on a thread afterwards, for example by a ThreadContext, is honored even if
+ * it includes the reserved core.
  *
  * This does not isolate the core: other processes and interrupts can still
  * use it. On Windows the core is excluded through CPU Sets where available,
@@ -241,6 +249,10 @@ int qemu_thread_get_affinity(QemuThread *thread, unsigned long **host_cpus,
  * Returns 0 on success or a negative errno: -ENOSPC if too few CPUs would
  * remain, -EALREADY if called twice. Failure is not fatal: the process
  * simply keeps its normal affinity.
+ *
+ * Do not call it if the process will later be sandboxed against changing
+ * affinity (QEMU -sandbox resourcecontrol=deny): the vCPU could never claim
+ * the core and the reservation could not be undone.
  */
 int qemu_exclusive_core_init(void);
 
