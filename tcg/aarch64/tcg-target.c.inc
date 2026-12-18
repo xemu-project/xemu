@@ -464,6 +464,8 @@ typedef enum {
     /* Load/store register pair instructions.  */
     I3314_LDP       = 0x28400000,
     I3314_STP       = 0x28000000,
+    I3314_LDP_Q     = 0xad400000, /* 128-bit vector pair, signed offset */
+    I3314_STP_Q     = 0xad000000,
 
     /* Add/subtract immediate instructions.  */
     I3401_ADDI      = 0x11000000,
@@ -639,6 +641,33 @@ typedef enum {
     I3617_NOT       = 0x2e205800,
     I3617_ABS       = 0x0e20b800,
     I3617_NEG       = 0x2e20b800,
+
+    /* Floating-point compare instructions.  */
+    I3622_FCMP      = 0x1e202000,
+
+    /* Floating-point conditional compare instructions.  */
+    I3623_FCCMP     = 0x1e200400,
+
+    /* Floating-point data-processing (1 source) instructions.  */
+    I3625_FMOV      = 0x1e204000,
+    I3625_FABS      = 0x1e20c000,
+    I3625_FNEG      = 0x1e214000,
+    I3625_FSQRT     = 0x1e21c000,
+    I3625_FCVT_S    = 0x1e224000, /* to single precision */
+    I3625_FCVT_D    = 0x1e22c000, /* to double precision */
+
+    /* Floating-point data-processing (2 source) instructions.  */
+    I3626_FMUL      = 0x1e200800,
+    I3626_FDIV      = 0x1e201800,
+    I3626_FADD      = 0x1e202800,
+    I3626_FSUB      = 0x1e203800,
+
+    /* Conversion between floating-point and integer instructions.  */
+    I3630_FCVTNS    = 0x1e200000,
+    I3630_SCVTF     = 0x1e220000,
+    I3630_UCVTF     = 0x1e230000,
+    I3630_FMOV_VG   = 0x1e260000, /* FP register to general register */
+    I3630_FMOV_GV   = 0x1e270000, /* general register to FP register */
 
     /* System instructions.  */
     NOP             = 0xd503201f,
@@ -872,6 +901,42 @@ static void tcg_out_insn_3617(TCGContext *s, AArch64Insn insn, bool q,
                               unsigned size, TCGReg rd, TCGReg rn)
 {
     tcg_out32(s, insn | q << 30 | (size << 22)
+              | (rn & 0x1f) << 5 | (rd & 0x1f));
+}
+
+/* The scalar FP formats take DP: operate on double, not single, precision. */
+static void tcg_out_insn_3622(TCGContext *s, AArch64Insn insn, bool dp,
+                              TCGReg rn, TCGReg rm)
+{
+    tcg_out32(s, insn | dp << 22 | (rm & 0x1f) << 16 | (rn & 0x1f) << 5);
+}
+
+static void tcg_out_insn_3623(TCGContext *s, AArch64Insn insn, bool dp,
+                              TCGReg rn, TCGReg rm, unsigned nzcv,
+                              enum aarch64_cond_code c)
+{
+    tcg_out32(s, insn | dp << 22 | (rm & 0x1f) << 16 | c << 12
+              | (rn & 0x1f) << 5 | nzcv);
+}
+
+static void tcg_out_insn_3625(TCGContext *s, AArch64Insn insn, bool dp,
+                              TCGReg rd, TCGReg rn)
+{
+    tcg_out32(s, insn | dp << 22 | (rn & 0x1f) << 5 | (rd & 0x1f));
+}
+
+static void tcg_out_insn_3626(TCGContext *s, AArch64Insn insn, bool dp,
+                              TCGReg rd, TCGReg rn, TCGReg rm)
+{
+    tcg_out32(s, insn | dp << 22 | (rm & 0x1f) << 16
+              | (rn & 0x1f) << 5 | (rd & 0x1f));
+}
+
+/* EXT is the size of the general register, DP that of the FP register. */
+static void tcg_out_insn_3630(TCGContext *s, AArch64Insn insn, TCGType ext,
+                              bool dp, TCGReg rd, TCGReg rn)
+{
+    tcg_out32(s, insn | ext << 31 | dp << 22
               | (rn & 0x1f) << 5 | (rd & 0x1f));
 }
 
@@ -1251,6 +1316,12 @@ static bool tcg_out_mov(TCGContext *s, TCGType type, TCGReg ret, TCGReg arg)
         tcg_out_insn(s, 3616, ORR, 1, 0, ret, arg, arg);
         break;
 
+    case TCG_TYPE_F32:
+    case TCG_TYPE_F64:
+        tcg_debug_assert(ret >= 32 && arg >= 32);
+        tcg_out_insn(s, 3625, FMOV, type == TCG_TYPE_F64, ret, arg);
+        break;
+
     default:
         g_assert_not_reached();
     }
@@ -1272,6 +1343,11 @@ static void tcg_out_ld(TCGContext *s, TCGType type, TCGReg ret,
         insn = (ret < 32 ? I3312_LDRX : I3312_LDRVD);
         lgsz = 3;
         break;
+    case TCG_TYPE_F32:
+        insn = I3312_LDRVS;
+        lgsz = 2;
+        break;
+    case TCG_TYPE_F64:
     case TCG_TYPE_V64:
         insn = I3312_LDRVD;
         lgsz = 3;
@@ -1301,6 +1377,11 @@ static void tcg_out_st(TCGContext *s, TCGType type, TCGReg src,
         insn = (src < 32 ? I3312_STRX : I3312_STRVD);
         lgsz = 3;
         break;
+    case TCG_TYPE_F32:
+        insn = I3312_STRVS;
+        lgsz = 2;
+        break;
+    case TCG_TYPE_F64:
     case TCG_TYPE_V64:
         insn = I3312_STRVD;
         lgsz = 3;
@@ -2893,11 +2974,175 @@ static const TCGOutOpStore outop_st = {
     .out_r = tcg_out_st,
 };
 
-static inline void tcg_out_op(TCGContext *s, TCGOpcode opc, TCGType type,
-                              const TCGArg args[TCG_MAX_OP_ARGS],
-                              const int const_args[TCG_MAX_OP_ARGS])
+/*
+ * Scalar floating point. FPCR is never modified, so every operation rounds
+ * to nearest, and results match SSE with the default MXCSR.
+ */
+
+/* Out of line conversions from and to the x87 80-bit format, per precision. */
+static const tcg_insn_unit *fp_ld80_stub[2];
+static const tcg_insn_unit *fp_st80_stub[2];
+
+/*
+ * An invalid operation returns a negative default NaN on x86 and a positive
+ * one here. Flip it: the FCMP of the operands before the operation and this
+ * FCCMP leave V set only if the operands were ordered and the result is a NaN.
+ */
+static void tcg_out_fp_fix_nan(TCGContext *s, bool dp, TCGReg rd)
 {
-    g_assert_not_reached();
+    tcg_out_insn(s, 3623, FCCMP, dp, rd, rd, 0, COND_VC);
+    tcg_out32(s, I3202_B_C | COND_VC | 2 << 5);
+    tcg_out_insn(s, 3625, FNEG, dp, rd, rd);
+}
+
+static void tcg_out_fp_arith(TCGContext *s, AArch64Insn insn, bool dp,
+                             TCGReg rd, TCGReg rn, TCGReg rm)
+{
+    tcg_out_insn(s, 3622, FCMP, dp, rn, rm);
+    tcg_out_insn_3626(s, insn, dp, rd, rn, rm);
+    tcg_out_fp_fix_nan(s, dp, rd);
+}
+
+static void tcg_out_fp_csel(TCGContext *s, AArch64Insn insn, TCGType ext,
+                            TCGReg rd, TCGReg rn, TCGReg rm,
+                            enum aarch64_cond_code c)
+{
+    tcg_out32(s, insn | ext << 31 | rm << 16 | c << 12 | rn << 5 | rd);
+}
+
+/*
+ * Convert to integer, rounding to nearest. Where AArch64 saturates, x86
+ * returns the most negative integer for NaNs and values out of range.
+ */
+static void tcg_out_fp_to_int(TCGContext *s, TCGType ext, bool dp,
+                              TCGReg rd, TCGReg rn)
+{
+    tcg_out_insn(s, 3630, FCVTNS, TCG_TYPE_I64, dp, rd, rn);
+    if (ext == TCG_TYPE_I32) {
+        /* Out of range if the 64-bit result does not fit. */
+        tcg_out_sbfm(s, TCG_TYPE_I64, TCG_REG_TMP0, rd, 0, 31);
+        tcg_out_insn(s, 3502, SUBS, TCG_TYPE_I64, TCG_REG_XZR, rd,
+                     TCG_REG_TMP0);
+        tcg_out_insn(s, 3623, FCCMP, dp, rn, rn, 1, COND_EQ);
+        tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_TMP0, INT32_MAX);
+    } else {
+        /* INT64_MAX is not representable: only saturation returns it. */
+        tcg_out_movi(s, TCG_TYPE_I64, TCG_REG_TMP0, INT64_MAX);
+        tcg_out_insn(s, 3502, SUBS, TCG_TYPE_I64, TCG_REG_XZR, rd,
+                     TCG_REG_TMP0);
+        tcg_out_insn(s, 3623, FCCMP, dp, rn, rn, 1, COND_NE);
+    }
+    /* V is now set for a NaN or a value out of range. */
+    tcg_out_fp_csel(s, I3506_CSINC, ext, rd, rd, TCG_REG_TMP0, COND_VC);
+}
+
+static void tcg_out_op(TCGContext *s, TCGOpcode opc, TCGType type,
+                       const TCGArg args[TCG_MAX_OP_ARGS],
+                       const int const_args[TCG_MAX_OP_ARGS])
+{
+    TCGArg a0 = args[0], a1 = args[1], a2 = args[2];
+    bool dp = false;
+
+#define OP_f32_f64(x) \
+    case glue(glue(INDEX_op_, x), _f64): \
+        dp = true; /* FALLTHRU */        \
+    case glue(glue(INDEX_op_, x), _f32)
+
+    switch (opc) {
+    OP_f32_f64(ld80f):
+        tcg_out_mov(s, TCG_TYPE_PTR, TCG_REG_TMP1, a1);
+        tcg_out_call_int(s, fp_ld80_stub[dp]);
+        tcg_out_insn(s, 3625, FMOV, dp, a0, TCG_VEC_TMP0);
+        break;
+    OP_f32_f64(st80f):
+        tcg_out_insn(s, 3625, FMOV, dp, TCG_VEC_TMP0, a0);
+        tcg_out_mov(s, TCG_TYPE_PTR, TCG_REG_TMP1, a1);
+        tcg_out_call_int(s, fp_st80_stub[dp]);
+        break;
+
+    case INDEX_op_mov_f64:
+        dp = true; /* FALLTHRU */
+    case INDEX_op_mov_f32:
+        tcg_out_mov(s, dp ? TCG_TYPE_F64 : TCG_TYPE_F32, a0, a1);
+        break;
+    case INDEX_op_mov32i_f32:
+        tcg_out_insn(s, 3630, FMOV_GV, TCG_TYPE_I32, 0, a0, a1);
+        break;
+    case INDEX_op_mov64i_f64:
+        tcg_out_insn(s, 3630, FMOV_GV, TCG_TYPE_I64, 1, a0, a1);
+        break;
+    case INDEX_op_mov32f_i32:
+        tcg_out_insn(s, 3630, FMOV_VG, TCG_TYPE_I32, 0, a0, a1);
+        break;
+    case INDEX_op_mov64f_i64:
+        tcg_out_insn(s, 3630, FMOV_VG, TCG_TYPE_I64, 1, a0, a1);
+        break;
+
+    case INDEX_op_cvt32f_f64:
+        tcg_out_insn(s, 3625, FCVT_D, 0, a0, a1);
+        break;
+    case INDEX_op_cvt64f_f32:
+        tcg_out_insn(s, 3625, FCVT_S, 1, a0, a1);
+        break;
+    OP_f32_f64(cvt32i):
+        tcg_out_insn(s, 3630, SCVTF, TCG_TYPE_I32, dp, a0, a1);
+        break;
+    OP_f32_f64(cvt64i):
+        tcg_out_insn(s, 3630, SCVTF, TCG_TYPE_I64, dp, a0, a1);
+        break;
+    case INDEX_op_cvt32f_i32:
+    case INDEX_op_cvt32f_i64:
+        tcg_out_fp_to_int(s, type, 0, a0, a1);
+        break;
+    case INDEX_op_cvt64f_i32:
+    case INDEX_op_cvt64f_i64:
+        tcg_out_fp_to_int(s, type, 1, a0, a1);
+        break;
+
+    OP_f32_f64(add):
+        tcg_out_fp_arith(s, I3626_FADD, dp, a0, a1, a2);
+        break;
+    OP_f32_f64(sub):
+        tcg_out_fp_arith(s, I3626_FSUB, dp, a0, a1, a2);
+        break;
+    OP_f32_f64(mul):
+        tcg_out_fp_arith(s, I3626_FMUL, dp, a0, a1, a2);
+        break;
+    OP_f32_f64(div):
+        tcg_out_fp_arith(s, I3626_FDIV, dp, a0, a1, a2);
+        break;
+    OP_f32_f64(sqrt):
+        tcg_out_insn(s, 3622, FCMP, dp, a1, a1);
+        tcg_out_insn(s, 3625, FSQRT, dp, a0, a1);
+        tcg_out_fp_fix_nan(s, dp, a0);
+        break;
+    OP_f32_f64(abs):
+        tcg_out_insn(s, 3625, FABS, dp, a0, a1);
+        break;
+    OP_f32_f64(chs):
+        tcg_out_insn(s, 3625, FNEG, dp, a0, a1);
+        break;
+    OP_f32_f64(com):
+        /*
+         * The result is in EFLAGS format, as after COMISS/COMISD:
+         * CF if less, ZF if equal, ZF | PF | CF if unordered.
+         */
+        tcg_out_insn(s, 3622, FCMP, dp, a1, a2);
+        tcg_out_fp_csel(s, I3506_CSINC, TCG_TYPE_I32, a0, TCG_REG_XZR,
+                        TCG_REG_XZR, COND_HS);
+        tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_TMP0, 0x40);
+        tcg_out_fp_csel(s, I3506_CSEL, TCG_TYPE_I32, a0, TCG_REG_TMP0, a0,
+                        COND_EQ);
+        tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_TMP0, 0x45);
+        tcg_out_fp_csel(s, I3506_CSEL, TCG_TYPE_I32, a0, TCG_REG_TMP0, a0,
+                        COND_VS);
+        break;
+
+    default:
+        g_assert_not_reached();
+    }
+
+#undef OP_f32_f64
 }
 
 static void tcg_out_vec_op(TCGContext *s, TCGOpcode opc,
@@ -3388,6 +3633,49 @@ tcg_target_op_def(TCGOpcode op, TCGType type, unsigned flags)
     case INDEX_op_aa64_sli_vec:
         return C_O1_I2(w, 0, w);
 
+    case INDEX_op_ld80f_f32:
+    case INDEX_op_ld80f_f64:
+    case INDEX_op_cvt32i_f32:
+    case INDEX_op_cvt32i_f64:
+    case INDEX_op_cvt64i_f32:
+    case INDEX_op_cvt64i_f64:
+    case INDEX_op_mov32i_f32:
+    case INDEX_op_mov64i_f64:
+        return C_O1_I1(w, r);
+    case INDEX_op_st80f_f32:
+    case INDEX_op_st80f_f64:
+        return C_O0_I2(w, r);
+    case INDEX_op_add_f32:
+    case INDEX_op_add_f64:
+    case INDEX_op_sub_f32:
+    case INDEX_op_sub_f64:
+    case INDEX_op_mul_f32:
+    case INDEX_op_mul_f64:
+    case INDEX_op_div_f32:
+    case INDEX_op_div_f64:
+        return C_O1_I2(w, w, w);
+    case INDEX_op_mov_f32:
+    case INDEX_op_mov_f64:
+    case INDEX_op_abs_f32:
+    case INDEX_op_abs_f64:
+    case INDEX_op_chs_f32:
+    case INDEX_op_chs_f64:
+    case INDEX_op_sqrt_f32:
+    case INDEX_op_sqrt_f64:
+    case INDEX_op_cvt32f_f64:
+    case INDEX_op_cvt64f_f32:
+        return C_O1_I1(w, w);
+    case INDEX_op_com_f32:
+    case INDEX_op_com_f64:
+        return C_O1_I2(r, w, w);
+    case INDEX_op_cvt32f_i32:
+    case INDEX_op_cvt32f_i64:
+    case INDEX_op_cvt64f_i32:
+    case INDEX_op_cvt64f_i64:
+    case INDEX_op_mov32f_i32:
+    case INDEX_op_mov64f_i64:
+        return C_O1_I1(r, w);
+
     default:
         return C_NotImplemented;
     }
@@ -3397,6 +3685,8 @@ static void tcg_target_init(TCGContext *s)
 {
     tcg_target_available_regs[TCG_TYPE_I32] = 0xffffffffu;
     tcg_target_available_regs[TCG_TYPE_I64] = 0xffffffffu;
+    tcg_target_available_regs[TCG_TYPE_F32] = 0xffffffff00000000ull;
+    tcg_target_available_regs[TCG_TYPE_F64] = 0xffffffff00000000ull;
     tcg_target_available_regs[TCG_TYPE_V64] = 0xffffffff00000000ull;
     tcg_target_available_regs[TCG_TYPE_V128] = 0xffffffff00000000ull;
 
@@ -3447,9 +3737,258 @@ QEMU_BUILD_BUG_ON(FRAME_SIZE >= (1 << 14));
 /* We're expecting to use a single ADDI insn.  */
 QEMU_BUILD_BUG_ON(FRAME_SIZE - PUSH_SIZE > 0xfff);
 
+/*
+ * Conversion from and to the x87 80-bit format, as done by an x87 loading it
+ * and storing to m32fp/m64fp and the reverse, with exceptions masked. The
+ * stubs below convert normal numbers and call these functions for the rest.
+ */
+static uint64_t fp_ld80(const void *p, int fbits, int ebits)
+{
+    uint64_t sig = ldq_le_p(p);
+    unsigned se = lduw_le_p((const uint8_t *)p + 8);
+    int emax = (1 << ebits) - 1;
+    uint64_t sign = (uint64_t)(se >> 15) << (fbits + ebits);
+    uint64_t inf = (uint64_t)emax << fbits;
+    int e = se & 0x7fff;
+    int exp, shift;
+    uint64_t frac, rem;
+
+    if (!(sig >> 63)) {
+        /* Zeros and denormals underflow to zero; the rest is invalid. */
+        return e ? 1ULL << (fbits + ebits) | inf | 1ULL << (fbits - 1) : sign;
+    }
+    if (e == 0x7fff) {
+        /* Infinity, or a NaN which is made quiet. */
+        frac = (sig << 1) >> (64 - fbits);
+        return sign | inf | (sig << 1 ? frac | 1ULL << (fbits - 1) : 0);
+    }
+
+    /* Pseudo-denormals have the exponent of the smallest normal. */
+    exp = (e ? e : 1) - 16383 + (emax >> 1);
+    if (exp >= emax) {
+        return sign | inf;
+    }
+    shift = 63 - fbits;
+    if (exp <= 0) {
+        shift += 1 - exp;
+        exp = 1;
+    }
+    if (shift > 64) {
+        return sign;
+    }
+    frac = shift < 64 ? sig >> shift : 0;
+    rem = sig << (64 - shift);
+    frac += rem > 1ULL << 63 || (rem == 1ULL << 63 && (frac & 1));
+    /* The integer bit, or a carry out of a denormal, bumps the exponent. */
+    return sign | (((uint64_t)(exp - 1) << fbits) + frac);
+}
+
+static void fp_st80(void *p, uint64_t v, int fbits, int ebits)
+{
+    int emax = (1 << ebits) - 1;
+    int e = (v >> fbits) & emax;
+    uint64_t frac = v & ((1ULL << fbits) - 1);
+    unsigned sign = ((v >> (fbits + ebits)) & 1) << 15;
+    uint64_t sig = 1ULL << 63 | frac << (63 - fbits);
+    int e80;
+
+    if (e == emax) {
+        e80 = 0x7fff;
+        if (frac) {
+            sig |= 1ULL << 62;
+        }
+    } else if (e) {
+        e80 = e - (emax >> 1) + 16383;
+    } else if (frac) {
+        int sh = clz64(frac);
+
+        sig = frac << sh;
+        e80 = 16383 - (emax >> 1) - fbits + 64 - sh;
+    } else {
+        sig = 0;
+        e80 = 0;
+    }
+    stq_le_p(p, sig);
+    stw_le_p((uint8_t *)p + 8, sign | e80);
+}
+
+static uint64_t fp_ld80_f32(const void *p)
+{
+    return fp_ld80(p, 23, 8);
+}
+
+static uint64_t fp_ld80_f64(const void *p)
+{
+    return fp_ld80(p, 52, 11);
+}
+
+static void fp_st80_f32(void *p, uint64_t v)
+{
+    fp_st80(p, v, 23, 8);
+}
+
+static void fp_st80_f64(void *p, uint64_t v)
+{
+    fp_st80(p, v, 52, 11);
+}
+
+/*
+ * The stubs are called from generated code with the address in TMP1 and the
+ * value in VEC_TMP0, and may only clobber the other temporaries.
+ */
+#define FP_STUB_SAVE_SIZE  (16 * 8 + 24 * 16)
+
+static void tcg_out_fp_stub_regs(TCGContext *s, bool load)
+{
+    int i;
+
+    for (i = 0; i < 16; i += 2) {
+        tcg_out_insn_3314(s, load ? I3314_LDP : I3314_STP, TCG_REG_X0 + i,
+                          TCG_REG_X1 + i, TCG_REG_SP, i * 8, 1, 0);
+    }
+    /* V8-V15 are call-saved, and not used by generated code. */
+    for (i = 0; i < 24; i += 2) {
+        int r = i < 8 ? i : i + 8;
+
+        tcg_out32(s, (load ? I3314_LDP_Q : I3314_STP_Q) | (8 + i) << 15
+                  | (r + 1) << 10 | TCG_REG_SP << 5 | r);
+    }
+}
+
+/* Call FUNC with everything that may be live in generated code preserved. */
+static void tcg_out_fp_stub_call(TCGContext *s, const void *func, bool ld,
+                                 bool dp)
+{
+    tcg_out_insn(s, 3401, SUBI, TCG_TYPE_I64, TCG_REG_SP, TCG_REG_SP,
+                 FP_STUB_SAVE_SIZE);
+    tcg_out_fp_stub_regs(s, false);
+
+    tcg_out_mov(s, TCG_TYPE_PTR, TCG_REG_X0, TCG_REG_TMP1);
+    if (!ld) {
+        tcg_out_insn(s, 3630, FMOV_VG, dp, dp, TCG_REG_X1, TCG_VEC_TMP0);
+    }
+    tcg_out_movi(s, TCG_TYPE_PTR, TCG_REG_TMP0, (uintptr_t)func);
+    tcg_out_insn(s, 3207, BLR, TCG_REG_TMP0);
+    if (ld) {
+        tcg_out_mov(s, TCG_TYPE_I64, TCG_REG_TMP0, TCG_REG_X0);
+    }
+
+    tcg_out_fp_stub_regs(s, true);
+    tcg_out_insn(s, 3401, ADDI, TCG_TYPE_I64, TCG_REG_SP, TCG_REG_SP,
+                 FP_STUB_SAVE_SIZE);
+    if (ld) {
+        tcg_out_insn(s, 3630, FMOV_GV, dp, dp, TCG_VEC_TMP0, TCG_REG_TMP0);
+    }
+}
+
+static void tcg_out_fp_stub_start(TCGContext *s)
+{
+    tcg_out_bti(s, BTI_C);
+    tcg_out_insn(s, 3314, STP, TCG_REG_FP, TCG_REG_LR, TCG_REG_SP, -16, 1, 1);
+}
+
+static void tcg_out_fp_stub_end(TCGContext *s)
+{
+    tcg_out_insn(s, 3314, LDP, TCG_REG_FP, TCG_REG_LR, TCG_REG_SP, 16, 0, 1);
+    tcg_out_insn(s, 3207, RET, TCG_REG_LR);
+}
+
+static void tcg_out_fp_ld80_stub(TCGContext *s, bool dp)
+{
+    int fbits = dp ? 52 : 23, ebits = dp ? 11 : 8;
+    int emax = (1 << ebits) - 1, bias = emax >> 1;
+    int ofs = 16383 - bias + 1;
+    tcg_insn_unit *slow[2];
+
+    fp_ld80_stub[dp] = tcg_splitwx_to_rx(s->code_ptr);
+    tcg_out_fp_stub_start(s);
+
+    /* TMP0 = significand, TMP2 = sign and exponent */
+    tcg_out_ldst(s, I3312_LDRX, TCG_REG_TMP0, TCG_REG_TMP1, 0, 3);
+    tcg_out_ldst(s, I3312_LDRH, TCG_REG_TMP2, TCG_REG_TMP1, 8, 1);
+    /* Round the significand, as an integer, to the target precision. */
+    tcg_out_insn(s, 3630, UCVTF, TCG_TYPE_I64, dp, TCG_VEC_TMP0, TCG_REG_TMP0);
+    /* Without the integer bit this is a zero, a denormal or invalid. */
+    slow[0] = s->code_ptr;
+    tcg_out_insn(s, 3205, TBZ, TCG_REG_TMP0, 63, 0);
+    /* TMP0 = target exponent - 1, in range if the result is normal. */
+    tcg_out_logicali(s, I3404_ANDI, TCG_TYPE_I32, TCG_REG_TMP0, TCG_REG_TMP2,
+                     0x7fff);
+    tcg_out_insn(s, 3401, SUBI, TCG_TYPE_I32, TCG_REG_TMP0, TCG_REG_TMP0,
+                 ofs & ~0xfff);
+    tcg_out_insn(s, 3401, SUBI, TCG_TYPE_I32, TCG_REG_TMP0, TCG_REG_TMP0,
+                 ofs & 0xfff);
+    tcg_out_insn(s, 3401, SUBSI, TCG_TYPE_I32, TCG_REG_XZR, TCG_REG_TMP0,
+                 emax - 2);
+    slow[1] = s->code_ptr;
+    tcg_out32(s, I3202_B_C | COND_HI);
+    /* Move the exponent from that of the integer to the target's. */
+    tcg_out_insn(s, 3401, SUBI, TCG_TYPE_I64, TCG_REG_TMP0, TCG_REG_TMP0,
+                 bias + 62);
+    tcg_out_insn(s, 3630, FMOV_VG, dp, dp, TCG_REG_TMP1, TCG_VEC_TMP0);
+    tcg_out_insn(s, 3502S, ADD_LSL, dp, TCG_REG_TMP1, TCG_REG_TMP1,
+                 TCG_REG_TMP0, fbits);
+    /* Insert the sign. */
+    tcg_out_ubfm(s, TCG_TYPE_I32, TCG_REG_TMP2, TCG_REG_TMP2, 15, 31);
+    tcg_out_insn_3502S(s, I3510_ORR, dp, TCG_REG_TMP1, TCG_REG_TMP1,
+                       TCG_REG_TMP2, fbits + ebits);
+    tcg_out_insn(s, 3630, FMOV_GV, dp, dp, TCG_VEC_TMP0, TCG_REG_TMP1);
+    tcg_out_fp_stub_end(s);
+
+    reloc_pc14(slow[0], tcg_splitwx_to_rx(s->code_ptr));
+    reloc_pc19(slow[1], tcg_splitwx_to_rx(s->code_ptr));
+    tcg_out_fp_stub_call(s, dp ? fp_ld80_f64 : fp_ld80_f32, true, dp);
+    tcg_out_fp_stub_end(s);
+}
+
+static void tcg_out_fp_st80_stub(TCGContext *s, bool dp)
+{
+    int fbits = dp ? 52 : 23, ebits = dp ? 11 : 8;
+    int emax = (1 << ebits) - 1, bias = emax >> 1;
+    int ofs = 16383 - bias;
+    tcg_insn_unit *slow;
+
+    fp_st80_stub[dp] = tcg_splitwx_to_rx(s->code_ptr);
+    tcg_out_fp_stub_start(s);
+
+    /* TMP0 = value, TMP2 = exponent - 1, in range if the value is normal. */
+    tcg_out_insn(s, 3630, FMOV_VG, dp, dp, TCG_REG_TMP0, TCG_VEC_TMP0);
+    tcg_out_ubfm(s, TCG_TYPE_I64, TCG_REG_TMP2, TCG_REG_TMP0, fbits,
+                 fbits + ebits - 1);
+    tcg_out_insn(s, 3401, SUBI, TCG_TYPE_I32, TCG_REG_TMP2, TCG_REG_TMP2, 1);
+    tcg_out_insn(s, 3401, SUBSI, TCG_TYPE_I32, TCG_REG_XZR, TCG_REG_TMP2,
+                 emax - 2);
+    slow = s->code_ptr;
+    tcg_out32(s, I3202_B_C | COND_HI);
+    /* Significand: the fraction below an explicit integer bit. */
+    tcg_out_ubfm(s, TCG_TYPE_I64, TCG_REG_TMP2, TCG_REG_TMP0, fbits + 1,
+                 fbits);
+    tcg_out_logicali(s, I3404_ORRI, TCG_TYPE_I64, TCG_REG_TMP2, TCG_REG_TMP2,
+                     1ULL << 63);
+    tcg_out_ldst(s, I3312_STRX, TCG_REG_TMP2, TCG_REG_TMP1, 0, 3);
+    /* Sign and rebiased exponent. */
+    tcg_out_ubfm(s, TCG_TYPE_I64, TCG_REG_TMP2, TCG_REG_TMP0, fbits,
+                 fbits + ebits - 1);
+    tcg_out_insn(s, 3401, ADDI, TCG_TYPE_I32, TCG_REG_TMP2, TCG_REG_TMP2,
+                 ofs & ~0xfff);
+    tcg_out_insn(s, 3401, ADDI, TCG_TYPE_I32, TCG_REG_TMP2, TCG_REG_TMP2,
+                 ofs & 0xfff);
+    tcg_out_ubfm(s, TCG_TYPE_I64, TCG_REG_TMP0, TCG_REG_TMP0, fbits + ebits,
+                 63);
+    tcg_out_insn_3502S(s, I3510_ORR, TCG_TYPE_I32, TCG_REG_TMP2, TCG_REG_TMP2,
+                       TCG_REG_TMP0, 15);
+    tcg_out_ldst(s, I3312_STRH, TCG_REG_TMP2, TCG_REG_TMP1, 8, 1);
+    tcg_out_fp_stub_end(s);
+
+    reloc_pc19(slow, tcg_splitwx_to_rx(s->code_ptr));
+    tcg_out_fp_stub_call(s, dp ? fp_st80_f64 : fp_st80_f32, false, dp);
+    tcg_out_fp_stub_end(s);
+}
+
 static void tcg_target_qemu_prologue(TCGContext *s)
 {
     TCGReg r;
+    int dp;
 
     tcg_out_bti(s, BTI_C);
 
@@ -3514,6 +4053,12 @@ static void tcg_target_qemu_prologue(TCGContext *s)
     tcg_out_insn(s, 3314, LDP, TCG_REG_FP, TCG_REG_LR,
                  TCG_REG_SP, PUSH_SIZE, 0, 1);
     tcg_out_insn(s, 3207, RET, TCG_REG_LR);
+
+    /* Out of line code for ld80f and st80f. */
+    for (dp = 0; dp < 2; dp++) {
+        tcg_out_fp_ld80_stub(s, dp);
+        tcg_out_fp_st80_stub(s, dp);
+    }
 }
 
 static void tcg_out_tb_start(TCGContext *s)

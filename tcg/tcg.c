@@ -2624,6 +2624,13 @@ bool tcg_op_supported(TCGOpcode op, TCGType type, unsigned flags)
         return has_type && TCG_TARGET_HAS_cmpsel_vec;
 
     case INDEX_op_flcr:
+        return TCG_TARGET_HAS_flcr;
+    case INDEX_op_cos_f32:
+    case INDEX_op_cos_f64:
+    case INDEX_op_sin_f32:
+    case INDEX_op_sin_f64:
+        return TCG_TARGET_HAS_fsincos;
+
     case INDEX_op_ld80f_f32:
     case INDEX_op_ld80f_f64:
     case INDEX_op_st80f_f32:
@@ -2636,8 +2643,6 @@ bool tcg_op_supported(TCGOpcode op, TCGType type, unsigned flags)
     case INDEX_op_chs_f64:
     case INDEX_op_com_f32:
     case INDEX_op_com_f64:
-    case INDEX_op_cos_f32:
-    case INDEX_op_cos_f64:
     case INDEX_op_cvt32f_f64:
     case INDEX_op_cvt32f_i32:
     case INDEX_op_cvt32f_i64:
@@ -2658,8 +2663,6 @@ bool tcg_op_supported(TCGOpcode op, TCGType type, unsigned flags)
     case INDEX_op_mov_f64:
     case INDEX_op_mul_f32:
     case INDEX_op_mul_f64:
-    case INDEX_op_sin_f32:
-    case INDEX_op_sin_f64:
     case INDEX_op_sqrt_f32:
     case INDEX_op_sqrt_f64:
     case INDEX_op_sub_f32:
