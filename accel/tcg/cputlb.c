@@ -1283,6 +1283,8 @@ io_prepare(hwaddr *out_offset, CPUState *cpu, hwaddr xlat,
     section = iotlb_to_section(cpu, xlat, attrs);
     mr_offset = (xlat & TARGET_PAGE_MASK) + addr;
     cpu->mem_io_pc = retaddr;
+    /* Device access: the vCPU is not just recomputing its own state. */
+    cpu->neg.spin_dirty = true;
     if (!cpu->neg.can_do_io) {
         cpu_io_recompile(cpu, retaddr);
     }
@@ -1533,6 +1535,36 @@ void *tlb_vaddr_to_host(CPUArchState *env, vaddr addr,
 
     /* No combination of flags are expected by the caller. */
     return flags ? NULL : host;
+}
+
+/*
+ * Returns nonzero unless the store can be shown to leave guest memory as
+ * it is: to RAM, within one page, of the value already there.
+ */
+uint32_t HELPER(spin_check_st)(CPUArchState *env, uint64_t addr,
+                               uint64_t val, uint32_t oi)
+{
+    MemOp mop = get_memop(oi);
+    unsigned size = memop_size(mop);
+    uint64_t old;
+    void *host;
+
+    if (size > 8 || (addr & ~TARGET_PAGE_MASK) + size > TARGET_PAGE_SIZE) {
+        return 1;
+    }
+    host = tlb_vaddr_to_host(env, addr, MMU_DATA_STORE, get_mmuidx(oi));
+    if (!host) {
+        return 1;
+    }
+    if (mop & MO_BSWAP) {
+        old = HOST_BIG_ENDIAN ? ldn_le_p(host, size) : ldn_be_p(host, size);
+    } else {
+        old = ldn_he_p(host, size);
+    }
+    if (size < 8) {
+        val &= MAKE_64BIT_MASK(0, size * 8);
+    }
+    return old != val;
 }
 
 /*
