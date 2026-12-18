@@ -363,14 +363,24 @@ static unsigned long *exclusive_core;       /* the CPU plus its SMT siblings */
 static unsigned long *exclusive_others;     /* allowed CPUs outside the core */
 static int exclusive_claimed;
 
+/* True only in the thread that claimed the core. */
+static __thread bool exclusive_claimant;
+
+static inline bool exclusive_core_is_claimant(void)
+{
+    return exclusive_claimant;
+}
+
 /*
  * Linux threads inherit their creator's affinity. Once the vCPU thread has
  * claimed the core, every thread it creates would be pinned to that single
- * CPU. Called first thing in every qemu_thread_create() thread: if the
- * inherited mask touches the reserved core, take the core out of it.
+ * CPU. A thread created by the claimant calls this first thing: take the
+ * core out of the inherited mask.
  *
- * A thread whose mask does not touch the core is left alone, so affinity set
- * deliberately for it (for example through a thread-context) survives.
+ * Only threads created by the claimant do this. A thread created by anyone
+ * else inherits a mask that was already cleared at init, or one that was set
+ * on purpose (for example a ThreadContext's), and that explicit placement
+ * is left alone.
  */
 static void exclusive_core_leave_self(void)
 {
@@ -397,6 +407,11 @@ static void exclusive_core_leave_self(void)
 
 #else
 
+static inline bool exclusive_core_is_claimant(void)
+{
+    return false;
+}
+
 static inline void exclusive_core_leave_self(void)
 {
 }
@@ -407,6 +422,7 @@ typedef struct {
     void *(*start_routine)(void *);
     void *arg;
     char *name;
+    bool leave_exclusive_core; /* creator was the exclusive core's claimant */
 } QemuThreadArgs;
 
 static void *qemu_thread_start(void *args)
@@ -416,7 +432,9 @@ static void *qemu_thread_start(void *args)
     void *arg = qemu_thread_args->arg;
     void *r;
 
-    exclusive_core_leave_self();
+    if (qemu_thread_args->leave_exclusive_core) {
+        exclusive_core_leave_self();
+    }
 
     /* Attempt to set the threads name; note that this is for debug, so
      * we're not going to fail if we can't set it.
@@ -486,6 +504,7 @@ void qemu_thread_create(QemuThread *thread, const char *name,
     pthread_sigmask(SIG_SETMASK, &set, &oldset);
 
     qemu_thread_args = g_new0(QemuThreadArgs, 1);
+    qemu_thread_args->leave_exclusive_core = exclusive_core_is_claimant();
     qemu_thread_args->name = g_strdup(name);
     qemu_thread_args->start_routine = start_routine;
     qemu_thread_args->arg = arg;
@@ -629,6 +648,46 @@ static unsigned long read_cpu_attr(int cpu, const char *attr)
     return value;
 }
 
+/*
+ * Size in KiB of the L3 cache this CPU uses, or 0 if unknown. Parts with
+ * asymmetric L3 (for example dual-CCD Ryzen X3D, where one CCD has 3D V-Cache)
+ * report different sizes per CCD.
+ */
+static unsigned long read_cpu_l3_kib(int cpu)
+{
+    int idx;
+
+    for (idx = 0; idx < 8; idx++) {
+        char attr[64], path[128], unit = 'K';
+        unsigned long size = 0;
+        FILE *f;
+        int n;
+
+        snprintf(attr, sizeof(attr), "cache/index%d/level", idx);
+        if (read_cpu_attr(cpu, attr) != 3) {
+            continue;
+        }
+        snprintf(path, sizeof(path),
+                 "/sys/devices/system/cpu/cpu%d/cache/index%d/size", cpu, idx);
+        f = fopen(path, "r");
+        if (!f) {
+            continue;
+        }
+        n = fscanf(f, "%lu%c", &size, &unit);
+        fclose(f);
+        if (n < 1) {
+            continue;
+        }
+        if (n == 2 && unit == 'M') {
+            size *= 1024;
+        } else if (n == 2 && unit == 'G') {
+            size *= 1024 * 1024;
+        }
+        return size;
+    }
+    return 0;
+}
+
 /* A thread's affinity as it was before we touched it. */
 typedef struct {
     int tid;
@@ -751,7 +810,9 @@ static void free_saved_affinity(GArray *saved)
 int qemu_exclusive_core_init(void)
 {
     QemuThread self;
-    unsigned long best_capacity = 0, best_freq = 0;
+    unsigned long best_capacity = 0, best_freq = 0, best_l3 = 0;
+    const char *prefer = getenv("XEMU_EXCLUSIVE_CORE_PREFER");
+    bool use_l3 = !(prefer && !strcmp(prefer, "freq"));
     int best = -1;
     unsigned long *allowed = NULL, *pcores, nbits = 0;
     int cpu, ret = -ENOENT;
@@ -769,24 +830,29 @@ int qemu_exclusive_core_init(void)
     pcores = read_cpulist("/sys/devices/cpu_core/cpus", nbits);
 
     /*
-     * Take the fastest allowed CPU: highest reported capacity (ARM big.LITTLE
-     * and similar), then highest maximum frequency, which also tells apart
-     * the favoured cores of a hybrid or multi-CCD part. Search from the top
-     * and keep the first of equals, since low CPU numbers tend to receive the
-     * IRQs.
+     * Take the best allowed CPU: highest reported capacity (ARM big.LITTLE
+     * and similar), then largest L3 (the 3D V-Cache CCD of a dual-CCD Ryzen
+     * X3D, whose L3 is bigger than the other CCD's; everywhere else the L3 is
+     * shared by all cores and this is a tie), then highest maximum frequency.
+     * Search from the top and keep the first of equals, since low CPU numbers
+     * tend to receive the IRQs. Set XEMU_EXCLUSIVE_CORE_PREFER=freq to ignore
+     * the L3 size and pick by frequency alone.
      */
     for (cpu = nbits - 1; cpu >= 0; cpu--) {
-        unsigned long capacity, freq;
+        unsigned long capacity, freq, l3;
 
         if (!test_bit(cpu, allowed) || (pcores && !test_bit(cpu, pcores))) {
             continue;
         }
         capacity = read_cpu_attr(cpu, "cpu_capacity");
+        l3 = use_l3 ? read_cpu_l3_kib(cpu) : 0;
         freq = read_cpu_attr(cpu, "cpufreq/cpuinfo_max_freq");
         if (best < 0 || capacity > best_capacity ||
-            (capacity == best_capacity && freq > best_freq)) {
+            (capacity == best_capacity &&
+             (l3 > best_l3 || (l3 == best_l3 && freq > best_freq)))) {
             best = cpu;
             best_capacity = capacity;
+            best_l3 = l3;
             best_freq = freq;
         }
     }
@@ -825,6 +891,8 @@ int qemu_exclusive_core_init(void)
                     /* Publish last: it makes everything above visible. */
                     qatomic_store_release(&exclusive_others, others);
                     others = NULL;
+                    fprintf(stderr, "qemu: exclusive core: CPU %d "
+                            "(L3 %lu KiB)\n", best, best_l3);
                 }
             }
             g_free(others);
@@ -856,8 +924,10 @@ int qemu_thread_use_exclusive_core(void)
     g_free(map);
     if (err) {
         qatomic_set(&exclusive_claimed, 0);
+        return -abs(err);
     }
-    return err ? -abs(err) : 0;
+    exclusive_claimant = true;
+    return 0;
 }
 
 #else /* no pthread affinity or not Linux */
