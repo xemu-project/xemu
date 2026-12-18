@@ -201,6 +201,17 @@ int nv2a_get_screen_off(void)
     return g_nv2a->vga.sr[VGA_SEQ_CLOCK_MODE] & VGA_SR01_SCREEN_OFF;
 }
 
+uint64_t nv2a_get_vblank_interval_ns(void)
+{
+    uint64_t interval_ns = 0;
+
+    if (g_nv2a) {
+        interval_ns = qatomic_read(&g_nv2a->pcrtc.vblank_interval_ns);
+    }
+
+    return interval_ns ? interval_ns : NV2A_DEFAULT_VBLANK_INTERVAL_NS;
+}
+
 static void nv2a_vga_gfx_update(void *opaque)
 {
     VGACommonState *vga = opaque;
@@ -313,6 +324,9 @@ static void nv2a_reset(NV2AState *d)
     memset(d->pvideo.regs, 0, sizeof(d->pvideo.regs));
 
     d->pcrtc.start = 0;
+    qatomic_set(&d->pcrtc.vblank_interval_ns, NV2A_DEFAULT_VBLANK_INTERVAL_NS);
+    d->pramdac.fp_vtotal = 0;
+    d->pramdac.fp_htotal = 0;
     d->pramdac.core_clock_coeff = 0x00011C01; /* 189MHz...? */
     d->pramdac.core_clock_freq = 233333324;
     d->pramdac.memory_clock_coeff = 0;
@@ -450,6 +464,12 @@ static int nv2a_post_load(void *opaque, int version_id)
         d->pgraph.vsh_carry_fog[2] = 0.0f;
         d->pgraph.vsh_carry_fog[3] = 1.0f;
     }
+    if (version_id < 6) {
+        qatomic_set(&d->pcrtc.vblank_interval_ns,
+                    NV2A_DEFAULT_VBLANK_INTERVAL_NS);
+        d->pramdac.fp_vtotal = 0;
+        d->pramdac.fp_htotal = 0;
+    }
     d->pgraph.vsh_carry_cache_dirty = true;
     qatomic_set(&d->pgraph.flush_pending, true);
     nv2a_unlock_fifo(d);
@@ -468,7 +488,7 @@ const VMStateDescription vmstate_nv2a_pgraph_vertex_attributes = {
 
 static const VMStateDescription vmstate_nv2a = {
     .name = "nv2a",
-    .version_id = 5,
+    .version_id = 6,
     .minimum_version_id = 1,
     .post_save = nv2a_post_save,
     .post_load = nv2a_post_load,
@@ -582,6 +602,9 @@ static const VMStateDescription vmstate_nv2a = {
         VMSTATE_UINT64(pramdac.core_clock_freq, NV2AState),
         VMSTATE_UINT32(pramdac.memory_clock_coeff, NV2AState),
         VMSTATE_UINT32(pramdac.video_clock_coeff, NV2AState),
+        VMSTATE_UINT32_V(pramdac.fp_vtotal, NV2AState, 6),
+        VMSTATE_UINT32_V(pramdac.fp_htotal, NV2AState, 6),
+        VMSTATE_UINT64_V(pcrtc.vblank_interval_ns, NV2AState, 6),
         VMSTATE_UINT16(puserdac.write_mode_address, NV2AState),
         VMSTATE_UINT8_ARRAY(puserdac.palette, NV2AState, 256*3),
         VMSTATE_BOOL(pgraph.waiting_for_flip, NV2AState),
