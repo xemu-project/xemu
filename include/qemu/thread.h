@@ -211,6 +211,50 @@ int qemu_thread_set_affinity(QemuThread *thread, unsigned long *host_cpus,
                              unsigned long nbits);
 int qemu_thread_get_affinity(QemuThread *thread, unsigned long **host_cpus,
                              unsigned long *nbits);
+
+/*
+ * Don't reserve a core if fewer than this many logical CPUs would remain.
+ * Emulators such as Xemu run several busy threads besides the vCPU (main
+ * loop, GPU, audio, driver workers), and a reserved core takes all of its SMT
+ * siblings with it. Fewer than this and pinning is likely to be a net loss.
+ */
+#define EXCLUSIVE_CORE_MIN_OTHER_CPUS 4
+
+/**
+ * qemu_exclusive_core_init:
+ *
+ * Pick one physical core and move this process's other work off all of its
+ * logical CPUs (SMT siblings included). Call once, from the main thread,
+ * early in startup.
+ *
+ * Threads created through qemu_thread_create() keep off the core, including
+ * ones created by the thread that later claims it (Linux threads would
+ * otherwise inherit that thread's single-CPU mask).
+ *
+ * This does not isolate the core: other processes and interrupts can still
+ * use it. On Windows the core is excluded through CPU Sets where available,
+ * which also covers threads created by drivers and other libraries; with the
+ * hard-affinity fallback, threads created outside qemu_thread_create() can
+ * use the reserved CPU. On Linux, threads created by libraries from the
+ * claiming thread inherit its single-CPU mask.
+ *
+ * Returns 0 on success or a negative errno: -ENOSPC if too few CPUs would
+ * remain, -EALREADY if called twice. Failure is not fatal: the process
+ * simply keeps its normal affinity.
+ */
+int qemu_exclusive_core_init(void);
+
+/**
+ * qemu_thread_use_exclusive_core:
+ *
+ * Move the *calling* thread onto the core reserved by
+ * qemu_exclusive_core_init(). Only one thread can claim it; use it only
+ * when there is a single vCPU thread.
+ *
+ * Returns 0 on success, -EBUSY if already claimed, or another negative errno.
+ */
+int qemu_thread_use_exclusive_core(void);
+
 void *qemu_thread_join(QemuThread *thread);
 void qemu_thread_get_self(QemuThread *thread);
 bool qemu_thread_is_self(QemuThread *thread);
