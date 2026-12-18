@@ -764,32 +764,42 @@ static void vblank_timer_callback(void *opaque)
     timer_mod_ns(vblank_timer, now + nv2a_get_vblank_interval_ns());
 }
 
-static void *vblank_timer_thread(void *opaque)
+static bool wait_for_next_vblank(int64_t *last_vblank)
 {
-    struct xemu_console *scon = (struct xemu_console *)opaque;
-    int64_t next_vblank = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+    const int64_t max_wait_ns = 100 * SCALE_MS;
 
     while (!qatomic_read(&qemu_exiting)) {
         int64_t interval_ns = nv2a_get_vblank_interval_ns();
-
-        // Schedule next vblank at fixed interval (absolute deadline)
-        next_vblank += interval_ns;
-
-        // Wait until deadline
+        int64_t next_vblank = *last_vblank + interval_ns;
         int64_t now = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+
         if (now < next_vblank) {
-            SDL_DelayPrecise(next_vblank - now);
-        } else if (now > next_vblank + interval_ns) {
+            SDL_DelayPrecise(MIN(next_vblank - now, max_wait_ns));
+            continue;
+        }
+
+        if (now > next_vblank + interval_ns) {
             // We've fallen behind by more than one frame, reset to avoid
             // rapid-fire catch-up
-            next_vblank = now;
+            *last_vblank = now;
+        } else {
+            *last_vblank = next_vblank;
         }
+        return true;
+    }
 
-        if (!qatomic_read(&qemu_exiting)) {
-            xemu_main_loop_lock();
-            process_vblank(scon);
-            xemu_main_loop_unlock();
-        }
+    return false;
+}
+
+static void *vblank_timer_thread(void *opaque)
+{
+    struct xemu_console *scon = (struct xemu_console *)opaque;
+    int64_t last_vblank = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+
+    while (wait_for_next_vblank(&last_vblank)) {
+        xemu_main_loop_lock();
+        process_vblank(scon);
+        xemu_main_loop_unlock();
     }
 
     return NULL;
