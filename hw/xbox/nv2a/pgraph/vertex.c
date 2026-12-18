@@ -25,7 +25,6 @@
 
 void pgraph_update_inline_value(VertexAttribute *attr, const uint8_t *data)
 {
-    assert(attr->count <= 4);
     attr->inline_value[0] = 0.0f;
     attr->inline_value[1] = 0.0f;
     attr->inline_value[2] = 0.0f;
@@ -33,12 +32,20 @@ void pgraph_update_inline_value(VertexAttribute *attr, const uint8_t *data)
 
     switch (attr->format) {
         case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_D3D:
+            assert(attr->count == 4);
+            attr->inline_value[0] = (float)data[2] / 255.0f;
+            attr->inline_value[1] = (float)data[1] / 255.0f;
+            attr->inline_value[2] = (float)data[0] / 255.0f;
+            attr->inline_value[3] = (float)data[3] / 255.0f;
+            break;
         case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_OGL:
+            assert(attr->count <= 4);
             for (uint32_t i = 0; i < attr->count; ++i) {
                 attr->inline_value[i] = (float)data[i] / 255.0f;
             }
             break;
         case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_S1: {
+            assert(attr->count <= 4);
             const int16_t *val = (const int16_t *) data;
             for (uint32_t i = 0; i < attr->count; ++i, ++val) {
                 attr->inline_value[i] = MAX(-1.0f, (float) *val / 32767.0f);
@@ -46,9 +53,11 @@ void pgraph_update_inline_value(VertexAttribute *attr, const uint8_t *data)
             break;
         }
         case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F:
+            assert(attr->count <= 4);
             memcpy(attr->inline_value, data, attr->size * attr->count);
             break;
         case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_S32K: {
+            assert(attr->count <= 4);
             const int16_t *val = (const int16_t *) data;
             for (uint32_t i = 0; i < attr->count; ++i, ++val) {
                 attr->inline_value[i] = (float)*val;
@@ -57,6 +66,7 @@ void pgraph_update_inline_value(VertexAttribute *attr, const uint8_t *data)
         }
         case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_CMP: {
             /* 3 signed, normalized components packed in 32-bits. (11,11,10) */
+            assert(attr->count == 1);
             const int32_t val = *(const int32_t *)data;
             int32_t x = val & 0x7FF;
             if (x & 0x400) {
