@@ -416,6 +416,7 @@ void qemu_thread_create(QemuThread *thread, const char *name,
 {
     HANDLE hThread;
     struct QemuThreadData *data;
+    bool pin;
 
     data = g_malloc(sizeof *data);
     data->start_routine = start_routine;
@@ -428,21 +429,30 @@ void qemu_thread_create(QemuThread *thread, const char *name,
         InitializeCriticalSection(&data->cs);
     }
 
+    /*
+     * Only create the thread suspended when its affinity has to be set before
+     * it first runs (exclusive core in hard-affinity mode). Otherwise keep
+     * the original start-immediately behaviour, so a build that does not use
+     * the exclusive core creates threads exactly as before.
+     */
+    pin = exclusive_others_mask != 0;
+
     hThread = (HANDLE) _beginthreadex(NULL, 0, win32_start_routine,
-                                      data, CREATE_SUSPENDED, &thread->tid);
+                                      data, pin ? CREATE_SUSPENDED : 0,
+                                      &thread->tid);
     if (!hThread) {
         error_exit(GetLastError(), __func__);
     }
     if (name_threads && name && !set_thread_description(hThread, name)) {
         fprintf(stderr, "qemu: failed to set thread description: %s\n", name);
     }
-    if (exclusive_others_mask &&
+    if (pin &&
         !SetThreadAffinityMask(hThread, exclusive_others_mask)) {
         fprintf(stderr, "qemu: failed to keep thread off the exclusive core: "
                 "%s\n", name ? name : "(unnamed)");
     }
     thread->data = data;
-    if (ResumeThread(hThread) == (DWORD)-1) {
+    if (pin && ResumeThread(hThread) == (DWORD)-1) {
         error_exit(GetLastError(), __func__);
     }
     CloseHandle(hThread);
