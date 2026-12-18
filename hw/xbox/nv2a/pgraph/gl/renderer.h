@@ -185,8 +185,6 @@ typedef struct PGRAPHGLState {
 
     QTAILQ_HEAD(, SurfaceBinding) surfaces;
     SurfaceBinding *color_binding, *zeta_binding;
-    bool downloads_pending;
-    QemuEvent downloads_complete;
     bool download_dirty_surfaces_pending;
     QemuEvent dirty_surfaces_download_complete; // common
 

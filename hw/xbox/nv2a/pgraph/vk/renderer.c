@@ -117,14 +117,14 @@ static void pgraph_vk_process_pending(NV2AState *d)
 {
     PGRAPHVkState *r = d->pgraph.vk_renderer_state;
 
-    if (qatomic_read(&r->downloads_pending) ||
+    if (qatomic_read(&d->pgraph.surface_downloads_requested) ||
         qatomic_read(&r->download_dirty_surfaces_pending) ||
         qatomic_read(&d->pgraph.sync_pending) ||
         qatomic_read(&d->pgraph.flush_pending)
     ) {
         qemu_mutex_unlock(&d->pfifo.lock);
         qemu_mutex_lock(&d->pgraph.lock);
-        if (qatomic_read(&r->downloads_pending)) {
+        if (qatomic_read(&d->pgraph.surface_downloads_requested)) {
             pgraph_vk_process_pending_downloads(d);
         }
         if (qatomic_read(&r->download_dirty_surfaces_pending)) {
