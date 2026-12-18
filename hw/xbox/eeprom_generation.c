@@ -104,37 +104,16 @@ bool xbox_eeprom_generate(const char *file, XboxEEPROMVersion ver) {
     qcrypto_random_bytes(e.online_key, sizeof(e.online_key), &error_fatal);
     memcpy(e.mac, "\x00\x50\xF2", 3);
     qcrypto_random_bytes(e.mac + 3, sizeof(e.mac) - 3, &error_fatal);
-
-    // Generate a realistic Xbox serial number (LNNNNNNYWWFF, 12 digits)
-    {
-        static const char *factories[] = { "02", "03", "05", "06" };
-        G_STATIC_ASSERT(sizeof(e.serial) == 12);
-
-        int factory  = g_random_int_range(0, 4);
-        int year     = g_random_int_range(1, 6);          // 1..5 -> 2001..2005
-        int week_min = (year == 1) ? 30 : 1;              // launch was Nov 2001
-        int week     = g_random_int_range(week_min, 53);  // up to 52
-        int line     = g_random_int_range(1, 10);         // 1..9
-        int unit     = g_random_int_range(1, 1000000);    // 000001..999999
-
-        char buf[13];                                     // 12 digits + NUL
-        snprintf(buf, sizeof(buf), "%1d%06d%1d%02d%s",
-                 line, unit, year, week, factories[factory]);
-        memcpy(e.serial, buf, sizeof(e.serial));          // field has no NUL
+    qcrypto_random_bytes(e.serial, sizeof(e.serial), &error_fatal);
+    for (int i = 0; i < sizeof(e.serial); i++) {
+        e.serial[i] = '0' + (e.serial[i] % 10);
     }
-
+    
     // FIXME: temporarily set default London (GMT+0) time zone and English language
     memcpy(e.user_section, "\x00\x00\x00\x00\x47\x4D\x54\x00\x42\x53\x54\x00" \
     "\x00\x00\x00\x00\x00\x00\x00\x00\x0A\x05\x00\x02\x03\x05\x00\x01\x00\x00" \
     "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xC4\xFF\xFF\xFF", 44);
     *(uint32_t*)(e.user_section + 0x2C) = cpu_to_le32(1);
-
-    // Video flags (EEPROM offset 0x94): widescreen + 480p + 720p enabled.
-    // Add 0x00040000 for 1080i if wanted.
-    *(uint32_t*)(e.user_section + 0x30) =
-        cpu_to_le32(0x00010000 |   // widescreen (16:9)
-                    0x00080000 |   // 480p
-                    0x00020000);   // 720p
 
     // update checksums
     e.checksum = cpu_to_le32(xbox_eeprom_crc(e.serial, 0x2C));
