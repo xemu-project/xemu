@@ -1,0 +1,111 @@
+# Codecov configuration
+# https://docs.codecov.com/docs/codecovyml-reference
+#
+# The report is uploaded by the Coverage workflow (workflows/coverage.yml).
+
+coverage:
+  status:
+    # Report coverage on commits and pull requests, but never fail them
+    project:
+      default:
+        informational: true
+    patch:
+      default:
+        informational: true
+
+# No comments on pull requests for now. Most of the code is not executed by
+# the tests yet, so nearly every pull request would get one.
+comment: false
+
+# No annotation on every line of a pull request that is not covered
+github_checks:
+  annotations: false
+
+# Keep in step with the gcovr exclusions in the Coverage workflow
+ignore:
+  - "build/"
+  - "subprojects/"
+  - "tests/"
+  - "(.+/)?thirdparty/.*"
+  - "(.+/)?trace-events.*"
+
+# xemu's own code is a small part of the tree, so it is given components of
+# its own. A file may belong to several components. A path without wildcards
+# is a prefix, and "!" excludes what it matches.
+# https://docs.codecov.com/docs/components
+component_management:
+  individual_components:
+    - component_id: xemu
+      name: xemu (Xbox hardware and UI)
+      paths:
+        - "hw/xbox/"
+        - "ui/xui/"
+        - "ui/xemu"
+        - "xemu-"
+    - component_id: nv2a
+      name: NV2A
+      paths:
+        - "hw/xbox/nv2a/"
+    - component_id: nv2a_pgraph
+      name: "NV2A: PGRAPH core"
+      paths:
+        - "^hw/xbox/nv2a/pgraph/[^/]+$"
+    - component_id: nv2a_gl
+      name: "NV2A: OpenGL renderer"
+      paths:
+        - "hw/xbox/nv2a/pgraph/gl/"
+    - component_id: nv2a_vk
+      name: "NV2A: Vulkan renderer"
+      paths:
+        - "hw/xbox/nv2a/pgraph/vk/"
+    - component_id: nv2a_glsl
+      name: "NV2A: GLSL generation"
+      paths:
+        - "hw/xbox/nv2a/pgraph/glsl/"
+    - component_id: mcpx
+      name: MCPX (APU, DSP, ACI, NVNet)
+      paths:
+        - "hw/xbox/mcpx/"
+    - component_id: xbox_other
+      name: Other Xbox hardware
+      paths:
+        - "hw/xbox/"
+        - "!hw/xbox/nv2a/"
+        - "!hw/xbox/mcpx/"
+    - component_id: xemu_ui
+      name: xemu UI
+      paths:
+        - "ui/xui/"
+        - "ui/xemu"
+        - "xemu-"
+    - component_id: i386
+      name: x86 CPU emulation
+      paths:
+        - "target/i386/"
+    - component_id: tcg
+      name: TCG
+      paths:
+        - "tcg/"
+        - "accel/tcg/"
+        - "include/tcg/"
+        - "include/accel/tcg/"
+    - component_id: softfloat
+      name: Softfloat
+      paths:
+        - "fpu/"
+        - "include/fpu/"
+    # Everything that is in none of the components above
+    - component_id: qemu
+      name: Generic QEMU
+      paths:
+        - "!hw/xbox/"
+        - "!ui/xui/"
+        - "!ui/xemu"
+        - "!xemu-"
+        - "!target/i386/"
+        - "!tcg/"
+        - "!accel/tcg/"
+        - "!include/tcg/"
+        - "!include/accel/tcg/"
+        - "!fpu/"
+        - "!include/fpu/"
