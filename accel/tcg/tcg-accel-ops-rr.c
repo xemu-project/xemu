@@ -188,6 +188,12 @@ static void *rr_cpu_thread_fn(void *arg)
     rcu_add_force_rcu_notifier(&force_rcu);
     tcg_register_thread();
 
+    /*
+     * This one thread runs every vCPU, whatever their number. Best effort:
+     * harmless if no core was reserved at startup.
+     */
+    qemu_thread_use_exclusive_core();
+
     bql_lock();
     qemu_thread_get_self(cpu->thread);
 

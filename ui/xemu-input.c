@@ -46,7 +46,11 @@
     do { } while (0)
 #endif
 
-#define XEMU_INPUT_MIN_INPUT_UPDATE_INTERVAL_US  2500
+/*
+ * FORK TEST: stock xemu uses 2500 here (400 Hz cap on input refreshes).
+ * 0 disables the throttle. Set back to 2500 and rebuild to compare.
+ */
+#define XEMU_INPUT_MIN_INPUT_UPDATE_INTERVAL_US  0
 #define XEMU_INPUT_MIN_RUMBLE_UPDATE_INTERVAL_US 2500
 
 #if 0
