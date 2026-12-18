@@ -416,7 +416,6 @@ void qemu_thread_create(QemuThread *thread, const char *name,
 {
     HANDLE hThread;
     struct QemuThreadData *data;
-    bool pin;
 
     data = g_malloc(sizeof *data);
     data->start_routine = start_routine;
@@ -429,30 +428,21 @@ void qemu_thread_create(QemuThread *thread, const char *name,
         InitializeCriticalSection(&data->cs);
     }
 
-    /*
-     * Only create the thread suspended when its affinity has to be set before
-     * it first runs (exclusive core in hard-affinity mode). Otherwise keep
-     * the original start-immediately behaviour, so a build that does not use
-     * the exclusive core creates threads exactly as before.
-     */
-    pin = exclusive_others_mask != 0;
-
     hThread = (HANDLE) _beginthreadex(NULL, 0, win32_start_routine,
-                                      data, pin ? CREATE_SUSPENDED : 0,
-                                      &thread->tid);
+                                      data, CREATE_SUSPENDED, &thread->tid);
     if (!hThread) {
         error_exit(GetLastError(), __func__);
     }
     if (name_threads && name && !set_thread_description(hThread, name)) {
         fprintf(stderr, "qemu: failed to set thread description: %s\n", name);
     }
-    if (pin &&
+    if (exclusive_others_mask &&
         !SetThreadAffinityMask(hThread, exclusive_others_mask)) {
         fprintf(stderr, "qemu: failed to keep thread off the exclusive core: "
                 "%s\n", name ? name : "(unnamed)");
     }
     thread->data = data;
-    if (pin && ResumeThread(hThread) == (DWORD)-1) {
+    if (ResumeThread(hThread) == (DWORD)-1) {
         error_exit(GetLastError(), __func__);
     }
     CloseHandle(hThread);
@@ -573,7 +563,12 @@ static int set_all_threads_affinity(DWORD_PTR mask)
             continue; /* most likely it has just exited */
         }
         if (!SetThreadAffinityMask(h, mask)) {
-            failed++;
+            DWORD code;
+
+            /* A thread that has just exited is not a failure. */
+            if (!GetExitCodeThread(h, &code) || code == STILL_ACTIVE) {
+                failed++;
+            }
         }
         CloseHandle(h);
     }
@@ -644,12 +639,38 @@ G_GNUC_UNUSED static bool query_cpuset_ids(DWORD_PTR others, DWORD_PTR cpu,
     return have_cpu && *n_ids == ctpop64(others);
 }
 
+/*
+ * Size in KiB of the L3 cache shared by the logical CPUs in @core, or 0 if
+ * unknown. @buf is a RelationCache result of @len bytes. Parts with
+ * asymmetric L3 (for example dual-CCD Ryzen X3D, where one CCD has 3D
+ * V-Cache) report different sizes per CCD.
+ */
+static DWORD l3_kib_of_core(DWORD_PTR core, const BYTE *buf, DWORD len)
+{
+    const BYTE *p;
+
+    for (p = buf; p < buf + len; ) {
+        PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX e = (void *)p;
+
+        if (e->Relationship == RelationCache && e->Cache.Level == 3 &&
+            e->Cache.GroupMask.Group == 0 &&
+            (e->Cache.GroupMask.Mask & core)) {
+            return e->Cache.CacheSize / 1024;
+        }
+        p += e->Size;
+    }
+    return 0;
+}
+
 int qemu_exclusive_core_init(void)
 {
     DWORD len = 0;
     BYTE *buf, *p;
     DWORD_PTR proc, sys, best = 0, cpu, others;
     BYTE best_class = 0;
+    BYTE *cache_buf = NULL;
+    DWORD cache_len = 0, best_l3 = 0;
+    const char *prefer = getenv("XEMU_EXCLUSIVE_CORE_PREFER");
     ULONG n_ids;
 
     if (exclusive_cpu_mask) {
@@ -673,23 +694,44 @@ int qemu_exclusive_core_init(void)
 
     /*
      * Pick the best physical core fully inside our affinity: highest
-     * EfficiencyClass (P-core on hybrid CPUs, all equal elsewhere), and on
-     * ties the last one, since core 0 tends to receive the interrupts.
+     * EfficiencyClass (P-core on hybrid CPUs, all equal elsewhere), then
+     * largest L3 (the 3D V-Cache CCD of a dual-CCD Ryzen X3D; everywhere else
+     * the L3 is shared by all cores and this is a tie), and on ties the last
+     * one, since core 0 tends to receive the interrupts. Set
+     * XEMU_EXCLUSIVE_CORE_PREFER=freq to ignore the L3 size.
      */
+    if (!(prefer && !strcmp(prefer, "freq"))) {
+        GetLogicalProcessorInformationEx(RelationCache, NULL, &cache_len);
+        if (cache_len) {
+            cache_buf = g_malloc(cache_len);
+            if (!GetLogicalProcessorInformationEx(RelationCache,
+                    (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)cache_buf,
+                    &cache_len)) {
+                g_free(cache_buf);
+                cache_buf = NULL;
+            }
+        }
+    }
     for (p = buf; p < buf + len; ) {
         PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX e = (void *)p;
         DWORD_PTR m = e->Processor.GroupMask[0].Mask;
         /* EfficiencyClass: the byte after Flags; some mingw headers lack it */
         BYTE class = ((const BYTE *)&e->Processor)[1];
 
-        if ((m & proc) == m &&
-            (!best || class >= best_class)) {
-            best = m;
-            best_class = class;
+        if ((m & proc) == m) {
+            DWORD l3 = cache_buf ? l3_kib_of_core(m, cache_buf, cache_len) : 0;
+
+            if (!best || class > best_class ||
+                (class == best_class && l3 >= best_l3)) {
+                best = m;
+                best_class = class;
+                best_l3 = l3;
+            }
         }
         p += e->Size;
     }
     g_free(buf);
+    g_free(cache_buf);
     if (!best) {
         return -ENOENT;
     }
@@ -714,6 +756,8 @@ int qemu_exclusive_core_init(void)
             exclusive_cpuset_id = cpu_id;
             exclusive_use_cpusets = true;
             exclusive_cpu_mask = cpu; /* last: its being set means ready */
+            fprintf(stderr, "qemu: exclusive core: CPU %d (L3 %lu KiB)\n",
+                    ctz64(cpu), (unsigned long)best_l3);
             return 0;
         }
     }
@@ -733,11 +777,23 @@ int qemu_exclusive_core_init(void)
     }
     n_ids = set_all_threads_affinity(others);
     if (n_ids) {
+        /*
+         * An existing thread may still be eligible for the reserved CPU, so
+         * the exclusion is incomplete. Undo it rather than report a
+         * reservation we do not have: widen the process mask first (a
+         * thread's mask must stay a subset of it), then every thread.
+         */
         fprintf(stderr, "qemu: exclusive core: %lu existing thread(s) could "
-                "not be moved off the reserved CPU\n", (unsigned long)n_ids);
+                "not be moved off the reserved CPU; reservation undone\n",
+                (unsigned long)n_ids);
+        SetProcessAffinityMask(GetCurrentProcess(), proc);
+        set_all_threads_affinity(proc);
+        return -EIO;
     }
     exclusive_others_mask = others;
     exclusive_cpu_mask = cpu;
+    fprintf(stderr, "qemu: exclusive core: CPU %d (L3 %lu KiB)\n",
+            ctz64(cpu), (unsigned long)best_l3);
     return 0;
 }
 
