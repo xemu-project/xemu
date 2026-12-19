@@ -9,7 +9,6 @@ specific_ss.add([volk, libglslang, vma, vulkan, spirv_reflect,
 		'display.c',
 		'draw.c',
 		'glsl.c',
-		'gpuprops.c',
 		'image.c',
 		'instance.c',
 		'renderer.c',
@@ -21,5 +20,9 @@ specific_ss.add([volk, libglslang, vma, vulkan, spirv_reflect,
 		'vertex.c',
 		)
 	])
+
+if host_os == 'darwin'
+  specific_ss.add(dependency('appleframeworks', modules: 'IOSurface'))
+endif
 
 endif

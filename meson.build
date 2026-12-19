@@ -2400,6 +2400,12 @@ if host_os == 'windows'
   vulkan = declare_dependency(compile_args: ['-DVK_USE_PLATFORM_WIN32_KHR'])
 elif host_os == 'linux'
   vulkan = dependency('vulkan')
+elif host_os == 'darwin' and cpu == 'aarch64'
+  # KosmicKrisp, the only supported driver, requires Apple Silicon. The loader
+  # and driver are located at runtime, so only the headers are needed here.
+  if cc.has_header('vulkan/vulkan.h')
+    vulkan = declare_dependency()
+  endif
 endif
 
 if vulkan.found()

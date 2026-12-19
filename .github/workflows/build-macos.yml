@@ -45,6 +45,7 @@ jobs:
       with:
         path: |
           macos-pkgs
+          macos-libs/vulkan-sdk-*
           ${{ env.CCACHE_DIR }}
           ${{ env.LTO_CACHE_DIR }}
         key: cache-${{ runner.os }}-${{ matrix.arch }}-${{ matrix.configuration }}-${{ github.sha }}

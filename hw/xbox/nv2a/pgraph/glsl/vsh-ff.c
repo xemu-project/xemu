@@ -197,6 +197,25 @@ GLSL_DEFINE(backMaterialAlpha, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_BCM_COL) ".a")
     append_skinning_code(body, mix, count, "vec4",
                          "tPosition", "position",
                          "modelViewMat", "xyzw");
+
+    /* If skinning is off the composite matrix already includes the MV matrix */
+    mstring_append_fmt(
+        body,
+        "  oPos = %s * compositeMat;\n"
+        "  oPos.w = clampAwayZeroInf(oPos.w);\n"
+        "  oPos.xy /= oPos.w;\n"
+        "  oPos.xy += c[" stringify(NV_IGRAPH_XF_XFCTX_VPOFF) "].xy;\n"
+        "  oPos.xy = roundScreenCoords(oPos.xy);\n"
+        "  screenPos = vec4(oPos.xy, oPos.z / oPos.w, oPos.w);\n"
+        "  oPos.z = oPos.z / clipRange.y;\n"
+        "  oPos.xy = (2.0f * oPos.xy - surfaceSize) / surfaceSize;\n"
+        "  oPos.xy *= oPos.w;\n"
+        "  if (!full) {\n"
+        "    return;\n"
+        "  }\n",
+        state->fixed_function.skinning == SKINNING_OFF ? "position" :
+                                                         "tPosition");
+
     append_skinning_code(body, mix, count, "vec3",
                          "tNormal", "vec4(normal, 0.0)",
                          "invModelViewMat", "xyz");
@@ -656,23 +675,6 @@ GLSL_DEFINE(backMaterialAlpha, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_BCM_COL) ".a")
         }
 
     }
-
-    /* If skinning is off the composite matrix already includes the MV matrix */
-    if (state->fixed_function.skinning == SKINNING_OFF) {
-        mstring_append(body, "  tPosition = position;\n");
-    }
-
-    mstring_append(body,
-    "  oPos = tPosition * compositeMat;\n"
-    "  oPos.w = clampAwayZeroInf(oPos.w);\n"
-    "  oPos.xy /= oPos.w;\n"
-    "  oPos.xy += c[" stringify(NV_IGRAPH_XF_XFCTX_VPOFF) "].xy;\n"
-    "  oPos.xy = roundScreenCoords(oPos.xy);\n"
-    "  vec4 vtxPos = vec4(oPos.xy, oPos.z / oPos.w, oPos.w);\n"
-    "  oPos.z = oPos.z / clipRange.y;\n"
-    "  oPos.xy = (2.0f * oPos.xy - surfaceSize) / surfaceSize;\n"
-    "  oPos.xy *= oPos.w;\n"
-    );
 
     if (state->point_params_enable) {
         mstring_append(
