@@ -57,9 +57,12 @@ void pgraph_glsl_append_fog_factor(bool fog_enable, enum VshFogMode fog_mode,
          *    fogParam.y = -density / (2 * ln(256))
          *    fogParam.x = 1.5
          */
-        infinite_fogdistance_result = 1.0f;
-        nan_fogfactor_result = 1.0f;
+        if (fog_mode == FOG_MODE_EXP) {
+            infinite_fogdistance_result = 1.0f;
+            nan_fogfactor_result = 1.0f;
+        }
         if (fog_mode == FOG_MODE_EXP_ABS) {
+            /* EXP_ABS uses 0.0 for exceptional values on hardware. */
             mstring_append(out, "fogDistance = abs(fogDistance);\n");
         }
         mstring_append(out, "float fogFactor = fogParam.x + exp2(fogDistance * "

@@ -135,7 +135,7 @@ static void test_fog_exceptional_values(void)
     assert_exceptional_fog_values(FOG_MODE_LINEAR, 1.0f, 1.0f);
     assert_exceptional_fog_values(FOG_MODE_LINEAR_ABS, 1.0f, 1.0f);
     assert_exceptional_fog_values(FOG_MODE_EXP, 1.0f, 1.0f);
-    assert_exceptional_fog_values(FOG_MODE_EXP_ABS, 1.0f, 1.0f);
+    assert_exceptional_fog_values(FOG_MODE_EXP_ABS, 0.0f, 0.0f);
     assert_exceptional_fog_values(FOG_MODE_EXP2, 0.0f, 0.0f);
     assert_exceptional_fog_values(FOG_MODE_EXP2_ABS, 0.0f, 0.0f);
 }
