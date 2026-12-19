@@ -1,5 +1,6 @@
 specific_ss.add([files(
 	'common.c',
+	'fog.c',
 	'geom.c',
 	'psh.c',
 	'shaders.c',
