@@ -30,6 +30,7 @@
 #include "hw/xbox/nv2a/debug.h"
 #include "hw/xbox/nv2a/pgraph/pgraph.h"
 #include "psh.h"
+#include "fog.h"
 
 DEF_UNIFORM_INFO_ARR(PshUniform, PSH_UNIFORM_DECL_X)
 
@@ -109,6 +110,14 @@ void pgraph_glsl_set_psh_state(PGRAPHState *pg, PshState *state)
     state->smooth_shading = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CONTROL_3),
                                      NV_PGRAPH_CONTROL_3_SHADEMODE) ==
                             NV_PGRAPH_CONTROL_3_SHADEMODE_SMOOTH;
+
+    state->fog_enable = pgraph_reg_r(pg, NV_PGRAPH_CONTROL_3) &
+                        NV_PGRAPH_CONTROL_3_FOGENABLE;
+    if (state->fog_enable) {
+        state->fog_mode =
+            (enum VshFogMode)GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CONTROL_3),
+                                      NV_PGRAPH_CONTROL_3_FOG_MODE);
+    }
 
     state->depth_clipping =
         GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_ZCOMPRESSOCCLUDE),
@@ -1120,7 +1129,8 @@ static MString* psh_convert(struct PixelShader *ps)
     }
     mstring_append(vars, "vec4 pB0 = vtxB0;\n");
     mstring_append(vars, "vec4 pB1 = vtxB1;\n");
-    mstring_append(vars, "vec4 pFog = vec4(fogColor.rgb, clamp(vtxFog, 0.0, 1.0));\n");
+    pgraph_glsl_append_fog_factor(ps->state->fog_enable, ps->state->fog_mode, vars);
+    mstring_append(vars, "vec4 pFog = vec4(fogColor.rgb, clamp(fogFactor, 0.0, 1.0));\n");
     mstring_append(vars, "vec4 pT0 = vtxT0;\n");
     mstring_append(vars, "vec4 pT1 = vtxT1;\n");
     mstring_append(vars, "vec4 pT2 = vtxT2;\n");
@@ -1760,6 +1770,13 @@ void pgraph_glsl_set_psh_uniform_values(PGRAPHState *pg,
             GET_MASK(fog_color, NV_PGRAPH_FOGCOLOR_BLUE) / 255.0;
         values->fogColor[0][3] =
             GET_MASK(fog_color, NV_PGRAPH_FOGCOLOR_ALPHA) / 255.0;
+    }
+
+    if (locs[PshUniform_fogParam] != -1) {
+        uint32_t param_0 = pgraph_reg_r(pg, NV_PGRAPH_FOGPARAM0);
+        uint32_t param_1 = pgraph_reg_r(pg, NV_PGRAPH_FOGPARAM1);
+        values->fogParam[0][0] = *(float *)&param_0;
+        values->fogParam[0][1] = *(float *)&param_1;
     }
 
     if (locs[PshUniform_clipRange] != -1) {

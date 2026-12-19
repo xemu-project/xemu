@@ -167,12 +167,6 @@ void pgraph_glsl_set_vsh_state(PGRAPHState *pg, VshState *vsh)
 
     vsh->fog_enable =
         pgraph_reg_r(pg, NV_PGRAPH_CONTROL_3) & NV_PGRAPH_CONTROL_3_FOGENABLE;
-    if (vsh->fog_enable) {
-        /*FIXME: Use CSV0_D? */
-        vsh->fog_mode =
-            (enum VshFogMode)GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CONTROL_3),
-                                      NV_PGRAPH_CONTROL_3_FOG_MODE);
-    }
 
     vsh->is_fixed_function = fixed_function;
     if (fixed_function) {
@@ -244,9 +238,6 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
         "\n"
         "vec4 NaNToOne(vec4 src) {\n"
         "  return mix(src, vec4(1.0), isnan(src));\n"
-        "}\n"
-        "vec4 NaNToValue(vec4 src, float replacement) {\n"
-        "  return mix(src, vec4(replacement), isnan(src));\n"
         "}\n"
         "\n"
         // Xbox NV2A rasterizer appears to have 4 bit precision fixed-point
@@ -340,86 +331,8 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
     if (!state->fog_enable) {
         /* FIXME: Is the fog still calculated / passed somehow?! */
         mstring_append(body, "  oFog = vec4(1.0);\n");
-    } else {
-        if (!state->is_fixed_function) {
-            /* FIXME: Does foggen do something here? Let's do some tracking..
-             *
-             *   "RollerCoaster Tycoon" has
-             *      state->vertex_program = true; state->foggen == FOGGEN_PLANAR
-             *      but expects oFog.x as fogdistance?! Writes oFog.xyzw = v0.z
-             */
-            mstring_append(body, "  float fogDistance = oFog.x;\n");
-        }
-
-        /* FIXME: Do this per pixel? */
-
-        float infinite_fogdistance_result = 0.0f;
-        float nan_fogfactor_result = 0.0f;
-
-        switch (state->fog_mode) {
-        case FOG_MODE_LINEAR:
-        case FOG_MODE_LINEAR_ABS:
-
-            /* f = (end - d) / (end - start)
-             *    fogParam.y = -1 / (end - start)
-             *    fogParam.x = 1 - end * fogParam.y;
-             */
-            infinite_fogdistance_result = 1.0f;
-            nan_fogfactor_result = 1.0f;
-            mstring_append(body, "  float fogFactor = fogParam.x + fogDistance * fogParam.y;\n");
-            mstring_append(body, "  fogFactor -= 1.0;\n");
-            break;
-        case FOG_MODE_EXP:
-            infinite_fogdistance_result = 1.0f;
-            nan_fogfactor_result = 1.0f;
-            /* fallthrough */
-        case FOG_MODE_EXP_ABS:
-
-            /* f = 1 / (e^(d * density))
-             *    fogParam.y = -density / (2 * ln(256))
-             *    fogParam.x = 1.5
-             */
-            mstring_append(body, "  float fogFactor = fogParam.x + exp2(fogDistance * fogParam.y * 16.0);\n");
-            mstring_append(body, "  fogFactor -= 1.5;\n");
-            break;
-        case FOG_MODE_EXP2:
-        case FOG_MODE_EXP2_ABS:
-
-            /* f = 1 / (e^((d * density)^2))
-             *    fogParam.y = -density / (2 * sqrt(ln(256)))
-             *    fogParam.x = 1.5
-             */
-
-            mstring_append(body, "  float fogFactor = fogParam.x + exp2(-fogDistance * fogDistance * fogParam.y * fogParam.y * 32.0);\n");
-            mstring_append(body, "  fogFactor -= 1.5;\n");
-            break;
-        default:
-            assert(!"Invalid fog mode");
-            break;
-        }
-        switch (state->fog_mode) {
-        case FOG_MODE_LINEAR_ABS:
-        case FOG_MODE_EXP_ABS:
-        case FOG_MODE_EXP2_ABS:
-            mstring_append(body, "  fogFactor = abs(fogFactor);\n");
-            break;
-        default:
-            break;
-        }
-
-        /* Fog is clamped to min/max normal float values here to match HW
-         * interpolation. It is then clamped to [0,1] in the pixel shader.
-         */
-        // clang-format off
-        mstring_append_fmt(
-            body,
-            "  if (isinf(fogDistance)) {\n"
-            "    oFog = vec4(%f);\n"
-            "  } else {\n"
-            "    oFog = clamp(NaNToValue(vec4(fogFactor), %f), -FLOAT_MAX, FLOAT_MAX);\n"
-            "  }\n",
-            infinite_fogdistance_result, nan_fogfactor_result);
-        // clang-format on
+    } else if (state->is_fixed_function) {
+        mstring_append(body, "  oFog = vec4(fogDistance);\n");
     }
 
     mstring_append(body, "\n"
@@ -514,13 +427,6 @@ void pgraph_glsl_set_vsh_uniform_values(PGRAPHState *pg, const VshState *state,
 
     if (locs[VshUniform_clipRange] != -1) {
         pgraph_glsl_set_clip_range_uniform_value(pg, values->clipRange[0]);
-    }
-
-    if (locs[VshUniform_fogParam] != -1) {
-        uint32_t param_0 = pgraph_reg_r(pg, NV_PGRAPH_FOGPARAM0);
-        uint32_t param_1 = pgraph_reg_r(pg, NV_PGRAPH_FOGPARAM1);
-        values->fogParam[0][0] = *(float *)&param_0;
-        values->fogParam[0][1] = *(float *)&param_1;
     }
 
     if (locs[VshUniform_pointParams] != -1) {

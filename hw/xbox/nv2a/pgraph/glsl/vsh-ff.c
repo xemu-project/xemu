@@ -634,8 +634,7 @@ GLSL_DEFINE(backMaterialAlpha, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_BCM_COL) ".a")
         /* From: https://www.opengl.org/registry/specs/NV/fog_distance.txt */
         switch(state->fixed_function.foggen) {
         case FOGGEN_SPEC_ALPHA:
-            /* FIXME: Do we have to clamp here? */
-            mstring_append(body, "  float fogDistance = clamp(specular.a, 0.0, 1.0);\n");
+            mstring_append(body, "  float fogDistance = specular.a;\n");
             break;
         case FOGGEN_RADIAL:
             mstring_append(body, "  float fogDistance = length(tPosition.xyz);\n");
@@ -643,9 +642,6 @@ GLSL_DEFINE(backMaterialAlpha, GLSL_LTCTXA(NV_IGRAPH_XF_LTCTXA_BCM_COL) ".a")
         case FOGGEN_PLANAR:
         case FOGGEN_ABS_PLANAR:
             mstring_append(body, "  float fogDistance = dot(fogPlane.xyz, tPosition.xyz) + fogPlane.w;\n");
-            if (state->fixed_function.foggen == FOGGEN_ABS_PLANAR) {
-                mstring_append(body, "  fogDistance = abs(fogDistance);\n");
-            }
             break;
         case FOGGEN_FOG_X:
             mstring_append(body, "  float fogDistance = fogCoord;\n");
