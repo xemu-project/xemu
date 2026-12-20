@@ -289,21 +289,24 @@ static void render_surface_to_texture_slow(NV2AState *d,
     glActiveTexture(GL_TEXTURE0 + texture_unit);
     glBindTexture(texture->gl_target, texture->gl_texture);
 
-    unsigned int width = surface->width,
-                 height = surface->height;
-    pgraph_apply_scaling_factor(pg, &width, &height);
+    unsigned int surface_width = surface->width,
+                 surface_height = surface->height;
+    pgraph_apply_scaling_factor(pg, &surface_width, &surface_height);
 
-    size_t bufsize = width * height * surface->fmt.bytes_per_pixel;
+    size_t bufsize =
+        surface_width * surface_height * surface->fmt.bytes_per_pixel;
 
     uint8_t *buf = g_malloc(bufsize);
     surface_download_to_buffer(d, surface, false, false, false, buf);
 
-    width = texture_shape->width;
-    height = texture_shape->height;
+    unsigned int width = MIN(texture_shape->width, surface->width),
+                 height = MIN(texture_shape->height, surface->height);
     pgraph_apply_scaling_factor(pg, &width, &height);
 
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, surface_width);
     glTexImage2D(texture->gl_target, 0, f->gl_internal_format, width, height, 0,
                  f->gl_format, f->gl_type, buf);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
     g_free(buf);
     glBindTexture(texture->gl_target, texture->gl_texture);
 }
@@ -356,9 +359,17 @@ bool pgraph_gl_check_surface_to_texture_compatibility(
 {
     // FIXME: Better checks/handling on formats and surface-texture compat
 
-    if ((!surface->swizzle && surface->pitch != shape->pitch) ||
-        surface->width != shape->width ||
-        surface->height != shape->height) {
+    if (!surface->swizzle && surface->pitch != shape->pitch) {
+        return false;
+    }
+
+    /* A linear texture may cover only the top-left part of a linear color
+     * surface with the same pitch (e.g. 640x240 sampled from 640x480). */
+    bool sub_rect = surface->color && !surface->swizzle;
+    if (sub_rect ? (shape->width > surface->width ||
+                    shape->height > surface->height) :
+                   (shape->width != surface->width ||
+                    shape->height != surface->height)) {
         return false;
     }
 
