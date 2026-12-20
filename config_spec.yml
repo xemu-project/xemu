@@ -373,3 +373,6 @@ perf:
   cache_shaders:
     type: bool
     default: true
+  spin_detection:
+    type: bool
+    default: true

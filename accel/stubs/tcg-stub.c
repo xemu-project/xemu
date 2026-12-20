@@ -12,8 +12,21 @@
 
 #include "qemu/osdep.h"
 #include "exec/cpu-common.h"
+#include "hw/core/cpu.h"
 
 G_NORETURN void cpu_loop_exit(CPUState *cpu)
 {
     g_assert_not_reached();
+}
+
+void cpu_spin_notify(void)
+{
+}
+
+void cpu_spin_notify_later(void)
+{
+}
+
+void cpu_spin_notify_flush(void)
+{
 }

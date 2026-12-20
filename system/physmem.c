@@ -924,6 +924,14 @@ void mem_check_access_callback_vaddr(CPUState *cpu,
 {
     ram_addr_t ram_addr = (((CPUTLBEntryFull *)tlbentryfull)->xlat_section
                            & TARGET_PAGE_MASK) + addr;
+
+    /*
+     * A callback is device code run by a guest access to RAM. For busy-wait
+     * detection (see cpu_spin_probe()) that makes it a device access.
+     */
+    if (mem_access_callback_address_matches(cpu, ram_addr, len)) {
+        cpu->neg.spin_dirty = true;
+    }
     mem_check_access_callback_ramaddr(cpu, ram_addr, len, flags);
 }
 
@@ -3262,6 +3270,15 @@ static void invalidate_and_set_dirty(MemoryRegion *mr, hwaddr addr,
     /* We know we're only called for RAM MemoryRegions */
     assert(ramaddr != RAM_ADDR_INVALID);
     addr += ramaddr;
+
+    /*
+     * A vCPU sleeping in a busy-wait loop may be polling this memory. Its
+     * own writes cannot end its wait: the block that makes one is not part
+     * of such a loop.
+     */
+    if (!current_cpu) {
+        cpu_spin_notify_later();
+    }
 
     /* No early return if dirty_log_mask is or becomes 0, because
      * physical_memory_set_dirty_range will still call

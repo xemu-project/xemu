@@ -19,6 +19,10 @@ extern int64_t max_advance;
 
 extern bool one_insn_per_tb;
 
+extern bool tcg_spin_detect;
+extern bool tcg_spin_check;
+extern bool tcg_spin_notify;
+
 extern bool icount_align_option;
 
 /*
