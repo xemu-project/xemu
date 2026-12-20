@@ -1816,7 +1816,13 @@ static void gen_fxchg_ST0_STN(DisasContext *s, int st_index)
 
 static void gen_enter_mmx(DisasContext *s)
 {
-    GEN_HELPER_FALLBACK_v_v(enter_mmx);
+    if (!g_use_hard_fpu) {
+        tcg_gen_st_i32(tcg_constant_i32(0), tcg_env,
+                       offsetof(CPUX86State, fpstt));
+        tcg_gen_st_i64(tcg_constant_i64(0), tcg_env,
+                       offsetof(CPUX86State, fptags));
+        return;
+    }
 
     gen_flush_fp((DisasContext *)tcg_ctx->disas_ctx);
 
