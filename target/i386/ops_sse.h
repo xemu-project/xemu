@@ -394,14 +394,7 @@ void glue(helper_maskmov, SUFFIX)(CPUX86State *env, Reg *d, Reg *s,
     d->F(offset + 3) = r3;                  \
     } while (0)
 
-#if SHIFT == 0
-void glue(helper_pshufw, SUFFIX)(Reg *d, Reg *s, int order)
-{
-    uint16_t r0, r1, r2, r3;
-
-    SHUFFLE4(W, s, s, 0);
-}
-#else
+#if SHIFT != 0
 void glue(helper_shufps, SUFFIX)(Reg *d, Reg *v, Reg *s, int order)
 {
     uint32_t r0, r1, r2, r3;

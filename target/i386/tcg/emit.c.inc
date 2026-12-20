@@ -3157,8 +3157,19 @@ static void gen_POPF(DisasContext *s, X86DecodedInsn *decode)
 
 static void gen_PSHUFW(DisasContext *s, X86DecodedInsn *decode)
 {
-    TCGv_i32 imm = tcg_constant8u_i32(decode->immediate);
-    gen_helper_pshufw_mmx(OP_PTR0, OP_PTR1, imm);
+    uint8_t order = decode->immediate;
+    TCGv_i64 src = tcg_temp_new_i64();
+    TCGv_i64 dst = tcg_temp_new_i64();
+    TCGv_i64 t = tcg_temp_new_i64();
+    int i;
+
+    tcg_gen_ld_i64(src, tcg_env, vector_elem_offset(&decode->op[1], MO_64, 0));
+    tcg_gen_extract_i64(dst, src, 16 * (order & 3), 16);
+    for (i = 1; i < 4; i++) {
+        tcg_gen_extract_i64(t, src, 16 * ((order >> (2 * i)) & 3), 16);
+        tcg_gen_deposit_i64(dst, dst, t, 16 * i, 16);
+    }
+    tcg_gen_st_i64(dst, tcg_env, vector_elem_offset(&decode->op[0], MO_64, 0));
 }
 
 static void gen_PSRLW_i(DisasContext *s, X86DecodedInsn *decode)
