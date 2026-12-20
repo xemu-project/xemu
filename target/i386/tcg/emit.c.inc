@@ -4736,6 +4736,25 @@ static void gen_VSHUF(DisasContext *s, X86DecodedInsn *decode)
 {
     TCGv_i32 imm = tcg_constant_i32(decode->immediate);
     SSEFunc_0_pppi ps, pd, fn;
+
+    if (!(s->prefix & (PREFIX_DATA | PREFIX_VEX))) {
+        /* SHUFPS: two elements of the first source, then two of the second */
+        TCGv_i32 t[4];
+        int i;
+
+        for (i = 0; i < 4; i++) {
+            t[i] = tcg_temp_new_i32();
+            tcg_gen_ld_i32(t[i], tcg_env,
+                           vector_elem_offset(&decode->op[1 + i / 2], MO_32,
+                                              (decode->immediate >> (2 * i))
+                                              & 3));
+        }
+        for (i = 0; i < 4; i++) {
+            tcg_gen_st_i32(t[i], tcg_env,
+                           vector_elem_offset(&decode->op[0], MO_32, i));
+        }
+        return;
+    }
     ps = s->vex_l ? gen_helper_shufps_ymm : gen_helper_shufps_xmm;
     pd = s->vex_l ? gen_helper_shufpd_ymm : gen_helper_shufpd_xmm;
     fn = s->prefix & PREFIX_DATA ? pd : ps;
