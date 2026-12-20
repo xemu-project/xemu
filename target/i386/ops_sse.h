@@ -638,11 +638,34 @@ void helper_cvtsd2ss(CPUX86State *env, Reg *d, Reg *v, Reg *s)
 #endif
 
 /* integer to float */
+#if SHIFT == 1
+/*
+ * Integers with a magnitude below 2^24 are converted without softfloat:
+ * they are exact in single precision, so that no exception is raised and
+ * the rounding mode does not matter.
+ */
+static inline float32 x86_int32_to_float32(int32_t a, float_status *s)
+{
+    uint32_t abs = a < 0 ? -(uint32_t)a : a;
+    int shift;
+
+    if (abs >= (1u << 24)) {
+        return int32_to_float32(a, s);
+    }
+    if (abs == 0) {
+        return float32_zero;
+    }
+    shift = clz32(abs);
+    return make_float32((a & 0x80000000) | ((uint32_t)(158 - shift) << 23) |
+                        (((abs << shift) >> 8) & 0x007fffff));
+}
+#endif
+
 void glue(helper_cvtdq2ps, SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 {
     int i;
     for (i = 0; i < 2 << SHIFT; i++) {
-        d->ZMM_S(i) = int32_to_float32(s->ZMM_L(i), &env->sse_status);
+        d->ZMM_S(i) = x86_int32_to_float32(s->ZMM_L(i), &env->sse_status);
     }
 }
 
@@ -658,8 +681,8 @@ void glue(helper_cvtdq2pd, SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 #if SHIFT == 1
 void helper_cvtpi2ps(CPUX86State *env, ZMMReg *d, MMXReg *s)
 {
-    d->ZMM_S(0) = int32_to_float32(s->MMX_L(0), &env->sse_status);
-    d->ZMM_S(1) = int32_to_float32(s->MMX_L(1), &env->sse_status);
+    d->ZMM_S(0) = x86_int32_to_float32(s->MMX_L(0), &env->sse_status);
+    d->ZMM_S(1) = x86_int32_to_float32(s->MMX_L(1), &env->sse_status);
 }
 
 void helper_cvtpi2pd(CPUX86State *env, ZMMReg *d, MMXReg *s)
@@ -670,7 +693,7 @@ void helper_cvtpi2pd(CPUX86State *env, ZMMReg *d, MMXReg *s)
 
 void helper_cvtsi2ss(CPUX86State *env, ZMMReg *d, uint32_t val)
 {
-    d->ZMM_S(0) = int32_to_float32(val, &env->sse_status);
+    d->ZMM_S(0) = x86_int32_to_float32(val, &env->sse_status);
 }
 
 void helper_cvtsi2sd(CPUX86State *env, ZMMReg *d, uint32_t val)
