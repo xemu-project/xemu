@@ -53,6 +53,11 @@
 #define TCG_TARGET_HAS_cmpsel_vec       0
 #define TCG_TARGET_HAS_tst_vec          1
 
+/* FPCR is left alone, and there are no instructions for sin and cos. */
+#define TCG_TARGET_HAS_fpu              1
+#define TCG_TARGET_HAS_flcr             0
+#define TCG_TARGET_HAS_fsincos          0
+
 #define TCG_TARGET_extract_valid(type, ofs, len)   1
 #define TCG_TARGET_sextract_valid(type, ofs, len)  1
 #define TCG_TARGET_deposit_valid(type, ofs, len)   1
