@@ -725,13 +725,76 @@ WRAP_FLOATCONV(int64_t, float32_to_int64, float32, INT64_MIN)
 WRAP_FLOATCONV(int64_t, float32_to_int64_round_to_zero, float32, INT64_MIN)
 WRAP_FLOATCONV(int64_t, float64_to_int64, float64, INT64_MIN)
 WRAP_FLOATCONV(int64_t, float64_to_int64_round_to_zero, float64, INT64_MIN)
+
+/*
+ * Zero and the normal numbers with a magnitude below 2^31 are converted
+ * without softfloat: the conversion cannot overflow, and it raises the
+ * inexact exception if the number is not an integer and nothing else.
+ * Returns false for all other numbers.
+ */
+static inline bool x86_float32_to_int32_fast(float32 a, bool truncate,
+                                             float_status *s, int32_t *r)
+{
+    uint32_t bits = float32_val(a);
+    uint32_t abs = bits & 0x7fffffff;
+    uint32_t mant = (abs & 0x007fffff) | 0x00800000;
+    int shift = 150 - (int)(abs >> 23); /* |a| is mant / 2^shift */
+    uint32_t val, frac;
+
+    if (abs == 0) {
+        *r = 0;
+        return true;
+    }
+    if (abs < 0x00800000 || abs >= 0x4f000000) {
+        return false;
+    }
+    if (shift <= 0) {
+        val = mant << -shift;
+    } else {
+        /* Everything below 1/4 is rounded to zero and is inexact. */
+        shift = MIN(shift, 26);
+        val = mant >> shift;
+        frac = mant & ((1u << shift) - 1);
+        if (frac) {
+            uint32_t half = 1u << (shift - 1);
+
+            if (!truncate && (frac > half || (frac == half && (val & 1)))) {
+                val++;
+            }
+            float_raise(float_flag_inexact, s);
+        }
+    }
+    *r = bits >> 31 ? -val : val;
+    return true;
+}
+
+static inline int32_t x86_float32_to_int32_rnd(float32 a, float_status *s)
+{
+    int32_t r;
+
+    if (get_float_rounding_mode(s) == float_round_nearest_even &&
+        x86_float32_to_int32_fast(a, false, s, &r)) {
+        return r;
+    }
+    return x86_float32_to_int32(a, s);
+}
+
+static inline int32_t x86_float32_to_int32_trunc(float32 a, float_status *s)
+{
+    int32_t r;
+
+    if (x86_float32_to_int32_fast(a, true, s, &r)) {
+        return r;
+    }
+    return x86_float32_to_int32_round_to_zero(a, s);
+}
 #endif
 
 void glue(helper_cvtps2dq, SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 {
     int i;
     for (i = 0; i < 2 << SHIFT; i++) {
-        d->ZMM_L(i) = x86_float32_to_int32(s->ZMM_S(i), &env->sse_status);
+        d->ZMM_L(i) = x86_float32_to_int32_rnd(s->ZMM_S(i), &env->sse_status);
     }
 }
 
@@ -749,8 +812,8 @@ void glue(helper_cvtpd2dq, SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 #if SHIFT == 1
 void helper_cvtps2pi(CPUX86State *env, MMXReg *d, ZMMReg *s)
 {
-    d->MMX_L(0) = x86_float32_to_int32(s->ZMM_S(0), &env->sse_status);
-    d->MMX_L(1) = x86_float32_to_int32(s->ZMM_S(1), &env->sse_status);
+    d->MMX_L(0) = x86_float32_to_int32_rnd(s->ZMM_S(0), &env->sse_status);
+    d->MMX_L(1) = x86_float32_to_int32_rnd(s->ZMM_S(1), &env->sse_status);
 }
 
 void helper_cvtpd2pi(CPUX86State *env, MMXReg *d, ZMMReg *s)
@@ -761,7 +824,7 @@ void helper_cvtpd2pi(CPUX86State *env, MMXReg *d, ZMMReg *s)
 
 int32_t helper_cvtss2si(CPUX86State *env, ZMMReg *s)
 {
-    return x86_float32_to_int32(s->ZMM_S(0), &env->sse_status);
+    return x86_float32_to_int32_rnd(s->ZMM_S(0), &env->sse_status);
 }
 
 int32_t helper_cvtsd2si(CPUX86State *env, ZMMReg *s)
@@ -787,8 +850,8 @@ void glue(helper_cvttps2dq, SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 {
     int i;
     for (i = 0; i < 2 << SHIFT; i++) {
-        d->ZMM_L(i) = x86_float32_to_int32_round_to_zero(s->ZMM_S(i),
-                                                         &env->sse_status);
+        d->ZMM_L(i) = x86_float32_to_int32_trunc(s->ZMM_S(i),
+                                                 &env->sse_status);
     }
 }
 
@@ -807,8 +870,8 @@ void glue(helper_cvttpd2dq, SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 #if SHIFT == 1
 void helper_cvttps2pi(CPUX86State *env, MMXReg *d, ZMMReg *s)
 {
-    d->MMX_L(0) = x86_float32_to_int32_round_to_zero(s->ZMM_S(0), &env->sse_status);
-    d->MMX_L(1) = x86_float32_to_int32_round_to_zero(s->ZMM_S(1), &env->sse_status);
+    d->MMX_L(0) = x86_float32_to_int32_trunc(s->ZMM_S(0), &env->sse_status);
+    d->MMX_L(1) = x86_float32_to_int32_trunc(s->ZMM_S(1), &env->sse_status);
 }
 
 void helper_cvttpd2pi(CPUX86State *env, MMXReg *d, ZMMReg *s)
@@ -819,7 +882,7 @@ void helper_cvttpd2pi(CPUX86State *env, MMXReg *d, ZMMReg *s)
 
 int32_t helper_cvttss2si(CPUX86State *env, ZMMReg *s)
 {
-    return x86_float32_to_int32_round_to_zero(s->ZMM_S(0), &env->sse_status);
+    return x86_float32_to_int32_trunc(s->ZMM_S(0), &env->sse_status);
 }
 
 int32_t helper_cvttsd2si(CPUX86State *env, ZMMReg *s)
