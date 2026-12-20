@@ -463,11 +463,102 @@ void glue(helper_pshufhw, SUFFIX)(Reg *d, Reg *s, int order)
 /* FPU ops */
 /* XXX: not accurate */
 
-#define SSE_HELPER_P(name, F)                                           \
+#if SHIFT == 1
+typedef union {
+    float32 s;
+    float h;
+} SSEHardF32;
+
+/* Nonzero for a single precision number that is neither zero nor normal */
+static inline uint32_t sse_f32_not_zon(float32 a)
+{
+    uint32_t a2 = float32_val(a) << 1;
+
+    return (a2 != 0) & (a2 - 0x01000000 >= 0xfe000000);
+}
+
+/*
+ * Packed single precision additions, subtractions and multiplications are
+ * done by the host FPU under the conditions softfloat has for doing the
+ * scalar operations there, see can_use_fpu() and float32_gen2() in
+ * fpu/softfloat.c: the inexact flag is set already, rounding is to nearest,
+ * all operands are zero or normal, and all results are normal and above the
+ * smallest normal number, so that no flag but inexact can be raised. A zero
+ * result is accepted as well where it is exact: for a product if one of the
+ * operands is zero, for a sum or difference if both are.
+ *
+ * Returns false without having changed anything in all other cases, and
+ * always if hard is 0. The checks are combined with bitwise operators to
+ * keep them free of branches that depend on the data.
+ */
+static inline bool sse_hard_ps(CPUX86State *env, ZMMReg *d, ZMMReg *v,
+                               ZMMReg *s, int n, char hard)
+{
+#ifndef __FAST_MATH__
+    float_status *st = &env->sse_status;
+    SSEHardF32 a[8], b[8], r[8];
+    uint32_t bad = 0;
+    int i;
+
+    if (!hard ||
+        !(get_float_exception_flags(st) & float_flag_inexact) ||
+        get_float_rounding_mode(st) != float_round_nearest_even) {
+        return false;
+    }
+    for (i = 0; i < n; i++) {
+        a[i].s = v->ZMM_S(i);
+        b[i].s = s->ZMM_S(i);
+        bad |= sse_f32_not_zon(a[i].s) | sse_f32_not_zon(b[i].s);
+    }
+    if (bad) {
+        return false;
+    }
+    for (i = 0; i < n; i++) {
+        uint32_t a2 = float32_val(a[i].s) << 1;
+        uint32_t b2 = float32_val(b[i].s) << 1;
+        uint32_t r2, exact_zero;
+
+        switch (hard) {
+        case '+':
+            r[i].h = a[i].h + b[i].h;
+            exact_zero = (a2 | b2) == 0;
+            break;
+        case '-':
+            r[i].h = a[i].h - b[i].h;
+            exact_zero = (a2 | b2) == 0;
+            break;
+        case '*':
+            r[i].h = a[i].h * b[i].h;
+            exact_zero = (a2 == 0) | (b2 == 0);
+            break;
+        default:
+            g_assert_not_reached();
+        }
+        r2 = float32_val(r[i].s) << 1;
+        bad |= (exact_zero == 0) & (r2 - 0x01000001 >= 0xfdffffff);
+    }
+    if (bad) {
+        return false;
+    }
+    for (i = 0; i < n; i++) {
+        d->ZMM_S(i) = r[i].s;
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+#endif
+
+/* HARD is the operation sse_hard_ps() can do for the packed helper, or 0 */
+#define SSE_HELPER_P(name, F, HARD)                                     \
     void glue(helper_ ## name ## ps, SUFFIX)(CPUX86State *env,          \
             Reg *d, Reg *v, Reg *s)                                     \
     {                                                                   \
         int i;                                                          \
+        if (sse_hard_ps(env, d, v, s, 2 << SHIFT, HARD)) {              \
+            return;                                                     \
+        }                                                               \
         for (i = 0; i < 2 << SHIFT; i++) {                              \
             d->ZMM_S(i) = F(32, v->ZMM_S(i), s->ZMM_S(i));              \
         }                                                               \
@@ -484,8 +575,8 @@ void glue(helper_pshufhw, SUFFIX)(Reg *d, Reg *s, int order)
 
 #if SHIFT == 1
 
-#define SSE_HELPER_S(name, F)                                           \
-    SSE_HELPER_P(name, F)                                               \
+#define SSE_HELPER_S(name, F, HARD)                                     \
+    SSE_HELPER_P(name, F, HARD)                                         \
                                                                         \
     void helper_ ## name ## ss(CPUX86State *env, Reg *d, Reg *v, Reg *s)\
     {                                                                   \
@@ -507,7 +598,7 @@ void glue(helper_pshufhw, SUFFIX)(Reg *d, Reg *s, int order)
 
 #else
 
-#define SSE_HELPER_S(name, F) SSE_HELPER_P(name, F)
+#define SSE_HELPER_S(name, F, HARD) SSE_HELPER_P(name, F, HARD)
 
 #endif
 
@@ -525,12 +616,12 @@ void glue(helper_pshufhw, SUFFIX)(Reg *d, Reg *s, int order)
 #define FPU_MAX(size, a, b)                                     \
     (float ## size ## _lt(b, a, &env->sse_status) ? (a) : (b))
 
-SSE_HELPER_S(add, FPU_ADD)
-SSE_HELPER_S(sub, FPU_SUB)
-SSE_HELPER_S(mul, FPU_MUL)
-SSE_HELPER_S(div, FPU_DIV)
-SSE_HELPER_S(min, FPU_MIN)
-SSE_HELPER_S(max, FPU_MAX)
+SSE_HELPER_S(add, FPU_ADD, '+')
+SSE_HELPER_S(sub, FPU_SUB, '-')
+SSE_HELPER_S(mul, FPU_MUL, '*')
+SSE_HELPER_S(div, FPU_DIV, 0)
+SSE_HELPER_S(min, FPU_MIN, 0)
+SSE_HELPER_S(max, FPU_MAX, 0)
 
 void glue(helper_sqrtps, SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 {
