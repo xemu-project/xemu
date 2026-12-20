@@ -3116,11 +3116,15 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             gen_helper_frstor(tcg_env, s->A0,
                               tcg_constant_i32(s->dflag - 1));
             update_fip = update_fdp = false;
+            gen_update_eip_next(s);
+            gen_eob(s, DISAS_EOB_ONLY);
             break;
         case 0x2e: /* fnsave mem */
             gen_helper_fsave(tcg_env, s->A0,
                              tcg_constant_i32(s->dflag - 1));
             update_fip = update_fdp = false;
+            gen_update_eip_next(s);
+            gen_eob(s, DISAS_EOB_ONLY);
             break;
         case 0x2f: /* fnstsw mem */
             gen_helper_fnstsw(s->tmp2_i32, tcg_env);
