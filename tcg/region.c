@@ -722,6 +722,49 @@ static int alloc_code_gen_buffer(size_t size, int splitwx, Error **errp)
 }
 #endif /* USE_STATIC_CODE_GEN_BUFFER, WIN32, POSIX */
 
+#if defined(CONFIG_DARWIN) && defined(__aarch64__)
+/*
+ * Helpers that are out of reach of a direct branch are called with an
+ * indirect one, which is the rule for a buffer of the default size. The
+ * cores of the Apple M1 were measured to predict an indirect branch only
+ * while its target is in the same 4 GiB of address space as the branch
+ * itself. If the buffer is mapped further away from the executable, every
+ * call of a helper and every entry into the generated code is mispredicted.
+ *
+ * The kernel maps the buffer at the lowest address that has room for it.
+ * That is next to the executable if there is enough room left below the
+ * stack and the shared cache, which follow in the same 4 GiB, and 8 GiB
+ * further up otherwise. Whether a buffer of the default size fits changes
+ * from one launch to the next.
+ *
+ * Return the largest of size, size / 2 and size / 4 that is mapped into the
+ * 4 GiB of the executable, or size if none of them is.
+ */
+static size_t tcg_code_gen_buffer_size_near_text(size_t size)
+{
+    const uintptr_t block = 4 * GiB;
+    uintptr_t fn = (uintptr_t)tcg_code_gen_buffer_size_near_text;
+    uintptr_t start = QEMU_ALIGN_DOWN(fn, block);
+    int shift;
+
+    for (shift = 0; shift <= 2; shift++) {
+        size_t n = QEMU_ALIGN_DOWN(size >> shift, qemu_real_host_page_size());
+        void *buf = mmap(NULL, n, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS,
+                         -1, 0);
+        uintptr_t addr = (uintptr_t)buf;
+
+        if (buf == MAP_FAILED) {
+            continue;
+        }
+        munmap(buf, n);
+        if (addr >= start && addr - start <= block - n) {
+            return n;
+        }
+    }
+    return size;
+}
+#endif
+
 /*
  * Initializes region partitioning.
  *
@@ -761,6 +804,9 @@ void tcg_region_init(size_t tb_size, int splitwx, unsigned max_threads)
             tb_size = QEMU_ALIGN_DOWN(phys_mem / 8, page_size);
             tb_size = MIN(DEFAULT_CODE_GEN_BUFFER_SIZE, tb_size);
         }
+#if defined(CONFIG_DARWIN) && defined(__aarch64__)
+        tb_size = tcg_code_gen_buffer_size_near_text(tb_size);
+#endif
     }
     if (tb_size < MIN_CODE_GEN_BUFFER_SIZE) {
         tb_size = MIN_CODE_GEN_BUFFER_SIZE;
