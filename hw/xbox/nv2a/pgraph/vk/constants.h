@@ -141,12 +141,6 @@ static const VkStencilOp pgraph_stencil_op_vk_map[] = {
     VK_STENCIL_OP_DECREMENT_AND_WRAP,
 };
 
-static const VkPolygonMode pgraph_polygon_mode_vk_map[] = {
-    [POLY_MODE_FILL] = VK_POLYGON_MODE_FILL,
-    [POLY_MODE_POINT] = VK_POLYGON_MODE_POINT,
-    [POLY_MODE_LINE] = VK_POLYGON_MODE_LINE,
-};
-
 typedef struct VkColorFormatInfo {
     VkFormat vk_format;
     VkComponentMapping component_map;
