@@ -52,6 +52,9 @@ struct TCGState {
 
     OnOffAuto mttcg_enabled;
     bool one_insn_per_tb;
+    bool spin_detect;
+    bool spin_check;
+    bool spin_notify;
     int splitwx_enabled;
     unsigned long tb_size;
 };
@@ -73,6 +76,8 @@ bool qemu_tcg_mttcg_enabled(void)
 static void tcg_accel_instance_init(Object *obj)
 {
     TCGState *s = TCG_STATE(obj);
+
+    s->spin_notify = true;
 
     /* If debugging enabled, default "auto on", otherwise off. */
 #if defined(CONFIG_DEBUG_TCG) && !defined(CONFIG_USER_ONLY)
@@ -145,6 +150,19 @@ static int tcg_init_machine(AccelState *as, MachineState *ms)
     }
 
     qemu_add_vm_change_state_handler(tcg_vm_change_state, NULL);
+
+    if (s->spin_detect && ms->smp.max_cpus > 1) {
+        /*
+         * A vCPU found waiting is taken to see no change in memory until
+         * it is kicked or a device reports one. Another vCPU can change
+         * memory at any time and reports nothing.
+         */
+        warn_report("spin-detect needs a machine with one CPU; ignored");
+        s->spin_detect = false;
+    }
+    tcg_spin_detect = s->spin_detect;
+    tcg_spin_check = s->spin_check;
+    tcg_spin_notify = s->spin_notify;
 #endif
 
     tcg_allowed = true;
@@ -242,6 +260,44 @@ static void tcg_set_one_insn_per_tb(Object *obj, bool value, Error **errp)
     qatomic_set(&one_insn_per_tb, value);
 }
 
+#ifndef CONFIG_USER_ONLY
+static bool tcg_get_spin_detect(Object *obj, Error **errp)
+{
+    TCGState *s = TCG_STATE(obj);
+    return s->spin_detect;
+}
+
+static void tcg_set_spin_detect(Object *obj, bool value, Error **errp)
+{
+    TCGState *s = TCG_STATE(obj);
+    s->spin_detect = value;
+}
+
+static bool tcg_get_spin_check(Object *obj, Error **errp)
+{
+    TCGState *s = TCG_STATE(obj);
+    return s->spin_check;
+}
+
+static void tcg_set_spin_check(Object *obj, bool value, Error **errp)
+{
+    TCGState *s = TCG_STATE(obj);
+    s->spin_check = value;
+}
+
+static bool tcg_get_spin_notify(Object *obj, Error **errp)
+{
+    TCGState *s = TCG_STATE(obj);
+    return s->spin_notify;
+}
+
+static void tcg_set_spin_notify(Object *obj, bool value, Error **errp)
+{
+    TCGState *s = TCG_STATE(obj);
+    s->spin_notify = value;
+}
+#endif
+
 static int tcg_gdbstub_supported_sstep_flags(AccelState *as)
 {
     /*
@@ -288,6 +344,26 @@ static void tcg_accel_class_init(ObjectClass *oc, const void *data)
                                    tcg_set_one_insn_per_tb);
     object_class_property_set_description(oc, "one-insn-per-tb",
         "Only put one guest insn in each translation block");
+
+#ifndef CONFIG_USER_ONLY
+    object_class_property_add_bool(oc, "spin-detect",
+                                   tcg_get_spin_detect,
+                                   tcg_set_spin_detect);
+    object_class_property_set_description(oc, "spin-detect",
+        "Sleep the vCPU while the guest busy-waits");
+
+    object_class_property_add_bool(oc, "x-spin-check",
+                                   tcg_get_spin_check,
+                                   tcg_set_spin_check);
+    object_class_property_set_description(oc, "x-spin-check",
+        "Do not sleep in busy-waits; report those nothing would have ended");
+
+    object_class_property_add_bool(oc, "x-spin-notify",
+                                   tcg_get_spin_notify,
+                                   tcg_set_spin_notify);
+    object_class_property_set_description(oc, "x-spin-notify",
+        "Wake a vCPU in a busy-wait when a device changes guest memory");
+#endif
 }
 
 static const TypeInfo tcg_accel_type = {

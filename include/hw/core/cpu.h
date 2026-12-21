@@ -386,6 +386,8 @@ typedef struct CPUNegativeOffsetState {
 #endif
     IcountDecr icount_decr;
     bool can_do_io;
+    /* Set when the vCPU may have changed anything but its register state */
+    bool spin_dirty;
 } CPUNegativeOffsetState;
 
 struct KVMState;
@@ -521,6 +523,9 @@ struct CPUState {
     uint32_t interrupt_request;
     int singlestep_enabled;
     int64_t icount_budget;
+    /* Busy-wait detection: TBs left to execute with CF_SPIN_PROBE */
+    uint32_t spin_budget;
+    struct CPUSpinState *spin;
     int64_t icount_extra;
     uint64_t random_seed;
     sigjmp_buf jmp_env;
@@ -1045,6 +1050,62 @@ static inline void cpu_set_pc(CPUState *cpu, vaddr addr)
  * Resets interrupts on the vCPU @cpu.
  */
 void cpu_reset_interrupt(CPUState *cpu, int mask);
+
+/**
+ * cpu_spin_notify:
+ *
+ * Tell vCPUs that are waiting in a detected busy-wait loop that state the
+ * guest may be polling changed without an interrupt being raised.
+ *
+ * With TCG, a vCPU whose guest is found to be busy-waiting sleeps instead
+ * of running the guest's loop (see "Busy-wait detection" in
+ * accel/tcg/cpu-exec.c). Such a loop reads nothing but RAM. The sleep ends
+ * when the vCPU is kicked, which cpu_interrupt() does, when guest memory is
+ * reported to have changed, or after about 1 ms.
+ *
+ * Writes made through the memory API (address_space_write(), the
+ * st*_phys() and dma_memory_write() families, address_space_unmap()) are
+ * reported by the API itself: a sleeping vCPU is woken when the main loop
+ * finishes the iteration in progress. Device code that runs in the main
+ * loop and uses that API has nothing to do.
+ *
+ * Call this function, from any thread but the vCPU's, after changing guest
+ * memory in a way the API does not see or the main loop would report too
+ * late for:
+ *
+ *  - a write through a host pointer into guest RAM;
+ *  - a write a guest is known to wait for, made by a thread of the device's
+ *    own, where a wake-up at the end of some later main loop iteration is
+ *    not soon enough.
+ *
+ * An interrupt raised for the change wakes the vCPU as well, but only if
+ * it gets as far as cpu_interrupt(): one that is masked in the device or
+ * in the interrupt controller does not. The call is cheap when no vCPU is
+ * sleeping.
+ *
+ * If the call is missing, nothing breaks, but a guest loop that polls the
+ * changed state only sees the change when its sleep times out, up to about
+ * 1 ms late.
+ */
+void cpu_spin_notify(void);
+
+/**
+ * cpu_spin_notify_later:
+ *
+ * Like cpu_spin_notify(), except that a vCPU which is asleep already stays
+ * asleep until the next cpu_spin_notify_flush(). For changes that come many
+ * at a time. The memory API calls this for every write to RAM that does
+ * not come from a vCPU thread.
+ */
+void cpu_spin_notify_later(void);
+
+/**
+ * cpu_spin_notify_flush:
+ *
+ * Wake sleeping vCPUs if cpu_spin_notify_later() was called, by any thread,
+ * since the last flush. The main loop calls this after every iteration.
+ */
+void cpu_spin_notify_flush(void);
 
 /**
  * cpu_exit:

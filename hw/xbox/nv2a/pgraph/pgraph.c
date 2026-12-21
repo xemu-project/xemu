@@ -2872,6 +2872,7 @@ DEF_METHOD(NV097, BACK_END_WRITE_SEMAPHORE_RELEASE)
     semaphore_data += semaphore_offset;
 
     stl_le_p((uint32_t*)semaphore_data, parameter);
+    cpu_spin_notify();
 
     //qemu_mutex_lock(&d->pgraph.lock);
     //bql_unlock();
@@ -3172,6 +3173,7 @@ void pgraph_write_zpass_pixel_cnt_report(NV2AState *d, uint32_t parameter,
     stq_le_p((uint64_t *)&report_data[0], timestamp);
     stl_le_p((uint32_t *)&report_data[8], result);
     stl_le_p((uint32_t *)&report_data[12], done);
+    cpu_spin_notify();
 
     NV2A_DPRINTF("Report result %d @%" HWADDR_PRIx, result, offset);
 }

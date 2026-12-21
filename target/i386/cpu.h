@@ -2064,6 +2064,13 @@ typedef struct CPUArchState {
     /* Fields up to this point are cleared by a CPU reset */
     struct {} end_reset_fields;
 
+    /*
+     * TCG's busy-wait detection takes the fields above to be all the state
+     * that translated code can change without calling a helper that has
+     * side effects (spin_state_size in the TCGCPUOps). State that
+     * translated code writes inline must not be added below.
+     */
+
     /* Fields after this point are preserved across CPU reset. */
 
     /* processor features (e.g. for CPUID insn) */
