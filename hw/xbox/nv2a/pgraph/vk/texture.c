@@ -895,14 +895,15 @@ static bool check_surface_to_texture_compatiblity(const SurfaceBinding *surface,
         return false;
     }
 
-    /* A linear texture may cover only the top-left part of a linear color
-     * surface with the same pitch (e.g. 640x240 sampled from 640x480). */
-    bool sub_rect = surface->color && !surface->swizzle;
-    if (sub_rect ? (shape->width > surface->width ||
-                    shape->height > surface->height) :
-                   (shape->width != surface->width ||
-                    shape->height != surface->height)) {
-        return false;
+    if (surface->color && !surface->swizzle) {
+        if (shape->width > surface->width || shape->height > surface->height) {
+            return false;
+        }
+    } else {
+        if (shape->width != surface->width ||
+            shape->height != surface->height) {
+            return false;
+        }
     }
 
     if (!surface->color) {

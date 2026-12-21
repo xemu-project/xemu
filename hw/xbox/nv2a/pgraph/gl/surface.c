@@ -289,12 +289,13 @@ static void render_surface_to_texture_slow(NV2AState *d,
     glActiveTexture(GL_TEXTURE0 + texture_unit);
     glBindTexture(texture->gl_target, texture->gl_texture);
 
-    unsigned int surface_width = surface->width,
-                 surface_height = surface->height;
-    pgraph_apply_scaling_factor(pg, &surface_width, &surface_height);
+    unsigned int scaled_surface_width = surface->width,
+                 scaled_surface_height = surface->height;
+    pgraph_apply_scaling_factor(pg, &scaled_surface_width,
+                                &scaled_surface_height);
 
-    size_t bufsize =
-        surface_width * surface_height * surface->fmt.bytes_per_pixel;
+    size_t bufsize = scaled_surface_width * scaled_surface_height *
+                     surface->fmt.bytes_per_pixel;
 
     uint8_t *buf = g_malloc(bufsize);
     surface_download_to_buffer(d, surface, false, false, false, buf);
@@ -303,7 +304,7 @@ static void render_surface_to_texture_slow(NV2AState *d,
                  height = MIN(texture_shape->height, surface->height);
     pgraph_apply_scaling_factor(pg, &width, &height);
 
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, surface_width);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, scaled_surface_width);
     glTexImage2D(texture->gl_target, 0, f->gl_internal_format, width, height, 0,
                  f->gl_format, f->gl_type, buf);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
@@ -363,14 +364,15 @@ bool pgraph_gl_check_surface_to_texture_compatibility(
         return false;
     }
 
-    /* A linear texture may cover only the top-left part of a linear color
-     * surface with the same pitch (e.g. 640x240 sampled from 640x480). */
-    bool sub_rect = surface->color && !surface->swizzle;
-    if (sub_rect ? (shape->width > surface->width ||
-                    shape->height > surface->height) :
-                   (shape->width != surface->width ||
-                    shape->height != surface->height)) {
-        return false;
+    if (surface->color && !surface->swizzle) {
+        if (shape->width > surface->width || shape->height > surface->height) {
+            return false;
+        }
+    } else {
+        if (shape->width != surface->width ||
+            shape->height != surface->height) {
+            return false;
+        }
     }
 
     int surface_fmt = surface->shape.color_format;
