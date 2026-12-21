@@ -234,6 +234,7 @@ typedef struct DisasContext {
     TCGOp *prev_insn_end;
 
     /* Floating point */
+    bool mmx_state_set; /* TOP and tags are in MMX state since gen_enter_mmx */
     bool flcr_set;
     int fpstt_delta;
     TCGv_fp fpregs[8];
@@ -1816,7 +1817,22 @@ static void gen_fxchg_ST0_STN(DisasContext *s, int st_index)
 
 static void gen_enter_mmx(DisasContext *s)
 {
-    GEN_HELPER_FALLBACK_v_v(enter_mmx);
+    /*
+     * Nothing to do if an earlier MMX instruction of this TB has done it,
+     * and nothing since can have changed the top of stack or the tags.
+     */
+    if (s->mmx_state_set) {
+        return;
+    }
+    s->mmx_state_set = true;
+
+    if (!g_use_hard_fpu) {
+        tcg_gen_st_i32(tcg_constant_i32(0), tcg_env,
+                       offsetof(CPUX86State, fpstt));
+        tcg_gen_st_i64(tcg_constant_i64(0), tcg_env,
+                       offsetof(CPUX86State, fptags));
+        return;
+    }
 
     gen_flush_fp((DisasContext *)tcg_ctx->disas_ctx);
 
@@ -2937,6 +2953,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
     int modrm = s->modrm;
     int mod, rm, op;
 
+    s->mmx_state_set = false;
     if (s->flags & (HF_EM_MASK | HF_TS_MASK)) {
         /* if CR0.EM or CR0.TS are set, generate an FPU exception */
         /* XXX: what to do if illegal op ? */
@@ -4291,6 +4308,7 @@ static void i386_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cpu)
     dc->fpstt_delta = 0;
     dc->ft0 = NULL;
     dc->flcr_set = false;
+    dc->mmx_state_set = false;
 }
 
 static void i386_tr_tb_start(DisasContextBase *db, CPUState *cpu)

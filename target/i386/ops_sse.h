@@ -394,14 +394,7 @@ void glue(helper_maskmov, SUFFIX)(CPUX86State *env, Reg *d, Reg *s,
     d->F(offset + 3) = r3;                  \
     } while (0)
 
-#if SHIFT == 0
-void glue(helper_pshufw, SUFFIX)(Reg *d, Reg *s, int order)
-{
-    uint16_t r0, r1, r2, r3;
-
-    SHUFFLE4(W, s, s, 0);
-}
-#else
+#if SHIFT != 0
 void glue(helper_shufps, SUFFIX)(Reg *d, Reg *v, Reg *s, int order)
 {
     uint32_t r0, r1, r2, r3;
@@ -463,11 +456,102 @@ void glue(helper_pshufhw, SUFFIX)(Reg *d, Reg *s, int order)
 /* FPU ops */
 /* XXX: not accurate */
 
-#define SSE_HELPER_P(name, F)                                           \
+#if SHIFT == 1
+typedef union {
+    float32 s;
+    float h;
+} SSEHardF32;
+
+/* Nonzero for a single precision number that is neither zero nor normal */
+static inline uint32_t sse_f32_not_zon(float32 a)
+{
+    uint32_t a2 = float32_val(a) << 1;
+
+    return (a2 != 0) & (a2 - 0x01000000 >= 0xfe000000);
+}
+
+/*
+ * Packed single precision additions, subtractions and multiplications are
+ * done by the host FPU under the conditions softfloat has for doing the
+ * scalar operations there, see can_use_fpu() and float32_gen2() in
+ * fpu/softfloat.c: the inexact flag is set already, rounding is to nearest,
+ * all operands are zero or normal, and all results are normal and above the
+ * smallest normal number, so that no flag but inexact can be raised. A zero
+ * result is accepted as well where it is exact: for a product if one of the
+ * operands is zero, for a sum or difference if both are.
+ *
+ * Returns false without having changed anything in all other cases, and
+ * always if hard is 0. The checks are combined with bitwise operators to
+ * keep them free of branches that depend on the data.
+ */
+static inline bool sse_hard_ps(CPUX86State *env, ZMMReg *d, ZMMReg *v,
+                               ZMMReg *s, int n, char hard)
+{
+#ifndef __FAST_MATH__
+    float_status *st = &env->sse_status;
+    SSEHardF32 a[8], b[8], r[8];
+    uint32_t bad = 0;
+    int i;
+
+    if (!hard ||
+        !(get_float_exception_flags(st) & float_flag_inexact) ||
+        get_float_rounding_mode(st) != float_round_nearest_even) {
+        return false;
+    }
+    for (i = 0; i < n; i++) {
+        a[i].s = v->ZMM_S(i);
+        b[i].s = s->ZMM_S(i);
+        bad |= sse_f32_not_zon(a[i].s) | sse_f32_not_zon(b[i].s);
+    }
+    if (bad) {
+        return false;
+    }
+    for (i = 0; i < n; i++) {
+        uint32_t a2 = float32_val(a[i].s) << 1;
+        uint32_t b2 = float32_val(b[i].s) << 1;
+        uint32_t r2, exact_zero;
+
+        switch (hard) {
+        case '+':
+            r[i].h = a[i].h + b[i].h;
+            exact_zero = (a2 | b2) == 0;
+            break;
+        case '-':
+            r[i].h = a[i].h - b[i].h;
+            exact_zero = (a2 | b2) == 0;
+            break;
+        case '*':
+            r[i].h = a[i].h * b[i].h;
+            exact_zero = (a2 == 0) | (b2 == 0);
+            break;
+        default:
+            g_assert_not_reached();
+        }
+        r2 = float32_val(r[i].s) << 1;
+        bad |= (exact_zero == 0) & (r2 - 0x01000001 >= 0xfdffffff);
+    }
+    if (bad) {
+        return false;
+    }
+    for (i = 0; i < n; i++) {
+        d->ZMM_S(i) = r[i].s;
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+#endif
+
+/* HARD is the operation sse_hard_ps() can do for the packed helper, or 0 */
+#define SSE_HELPER_P(name, F, HARD)                                     \
     void glue(helper_ ## name ## ps, SUFFIX)(CPUX86State *env,          \
             Reg *d, Reg *v, Reg *s)                                     \
     {                                                                   \
         int i;                                                          \
+        if (sse_hard_ps(env, d, v, s, 2 << SHIFT, HARD)) {              \
+            return;                                                     \
+        }                                                               \
         for (i = 0; i < 2 << SHIFT; i++) {                              \
             d->ZMM_S(i) = F(32, v->ZMM_S(i), s->ZMM_S(i));              \
         }                                                               \
@@ -484,8 +568,8 @@ void glue(helper_pshufhw, SUFFIX)(Reg *d, Reg *s, int order)
 
 #if SHIFT == 1
 
-#define SSE_HELPER_S(name, F)                                           \
-    SSE_HELPER_P(name, F)                                               \
+#define SSE_HELPER_S(name, F, HARD)                                     \
+    SSE_HELPER_P(name, F, HARD)                                         \
                                                                         \
     void helper_ ## name ## ss(CPUX86State *env, Reg *d, Reg *v, Reg *s)\
     {                                                                   \
@@ -507,7 +591,7 @@ void glue(helper_pshufhw, SUFFIX)(Reg *d, Reg *s, int order)
 
 #else
 
-#define SSE_HELPER_S(name, F) SSE_HELPER_P(name, F)
+#define SSE_HELPER_S(name, F, HARD) SSE_HELPER_P(name, F, HARD)
 
 #endif
 
@@ -525,12 +609,12 @@ void glue(helper_pshufhw, SUFFIX)(Reg *d, Reg *s, int order)
 #define FPU_MAX(size, a, b)                                     \
     (float ## size ## _lt(b, a, &env->sse_status) ? (a) : (b))
 
-SSE_HELPER_S(add, FPU_ADD)
-SSE_HELPER_S(sub, FPU_SUB)
-SSE_HELPER_S(mul, FPU_MUL)
-SSE_HELPER_S(div, FPU_DIV)
-SSE_HELPER_S(min, FPU_MIN)
-SSE_HELPER_S(max, FPU_MAX)
+SSE_HELPER_S(add, FPU_ADD, '+')
+SSE_HELPER_S(sub, FPU_SUB, '-')
+SSE_HELPER_S(mul, FPU_MUL, '*')
+SSE_HELPER_S(div, FPU_DIV, 0)
+SSE_HELPER_S(min, FPU_MIN, 0)
+SSE_HELPER_S(max, FPU_MAX, 0)
 
 void glue(helper_sqrtps, SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 {
@@ -638,11 +722,34 @@ void helper_cvtsd2ss(CPUX86State *env, Reg *d, Reg *v, Reg *s)
 #endif
 
 /* integer to float */
+#if SHIFT == 1
+/*
+ * Integers with a magnitude below 2^24 are converted without softfloat:
+ * they are exact in single precision, so that no exception is raised and
+ * the rounding mode does not matter.
+ */
+static inline float32 x86_int32_to_float32(int32_t a, float_status *s)
+{
+    uint32_t abs = a < 0 ? -(uint32_t)a : a;
+    int shift;
+
+    if (abs >= (1u << 24)) {
+        return int32_to_float32(a, s);
+    }
+    if (abs == 0) {
+        return float32_zero;
+    }
+    shift = clz32(abs);
+    return make_float32((a & 0x80000000) | ((uint32_t)(158 - shift) << 23) |
+                        (((abs << shift) >> 8) & 0x007fffff));
+}
+#endif
+
 void glue(helper_cvtdq2ps, SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 {
     int i;
     for (i = 0; i < 2 << SHIFT; i++) {
-        d->ZMM_S(i) = int32_to_float32(s->ZMM_L(i), &env->sse_status);
+        d->ZMM_S(i) = x86_int32_to_float32(s->ZMM_L(i), &env->sse_status);
     }
 }
 
@@ -658,8 +765,8 @@ void glue(helper_cvtdq2pd, SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 #if SHIFT == 1
 void helper_cvtpi2ps(CPUX86State *env, ZMMReg *d, MMXReg *s)
 {
-    d->ZMM_S(0) = int32_to_float32(s->MMX_L(0), &env->sse_status);
-    d->ZMM_S(1) = int32_to_float32(s->MMX_L(1), &env->sse_status);
+    d->ZMM_S(0) = x86_int32_to_float32(s->MMX_L(0), &env->sse_status);
+    d->ZMM_S(1) = x86_int32_to_float32(s->MMX_L(1), &env->sse_status);
 }
 
 void helper_cvtpi2pd(CPUX86State *env, ZMMReg *d, MMXReg *s)
@@ -670,7 +777,7 @@ void helper_cvtpi2pd(CPUX86State *env, ZMMReg *d, MMXReg *s)
 
 void helper_cvtsi2ss(CPUX86State *env, ZMMReg *d, uint32_t val)
 {
-    d->ZMM_S(0) = int32_to_float32(val, &env->sse_status);
+    d->ZMM_S(0) = x86_int32_to_float32(val, &env->sse_status);
 }
 
 void helper_cvtsi2sd(CPUX86State *env, ZMMReg *d, uint32_t val)
@@ -725,13 +832,76 @@ WRAP_FLOATCONV(int64_t, float32_to_int64, float32, INT64_MIN)
 WRAP_FLOATCONV(int64_t, float32_to_int64_round_to_zero, float32, INT64_MIN)
 WRAP_FLOATCONV(int64_t, float64_to_int64, float64, INT64_MIN)
 WRAP_FLOATCONV(int64_t, float64_to_int64_round_to_zero, float64, INT64_MIN)
+
+/*
+ * Zero and the normal numbers with a magnitude below 2^31 are converted
+ * without softfloat: the conversion cannot overflow, and it raises the
+ * inexact exception if the number is not an integer and nothing else.
+ * Returns false for all other numbers.
+ */
+static inline bool x86_float32_to_int32_fast(float32 a, bool truncate,
+                                             float_status *s, int32_t *r)
+{
+    uint32_t bits = float32_val(a);
+    uint32_t abs = bits & 0x7fffffff;
+    uint32_t mant = (abs & 0x007fffff) | 0x00800000;
+    int shift = 150 - (int)(abs >> 23); /* |a| is mant / 2^shift */
+    uint32_t val, frac;
+
+    if (abs == 0) {
+        *r = 0;
+        return true;
+    }
+    if (abs < 0x00800000 || abs >= 0x4f000000) {
+        return false;
+    }
+    if (shift <= 0) {
+        val = mant << -shift;
+    } else {
+        /* Everything below 1/4 is rounded to zero and is inexact. */
+        shift = MIN(shift, 26);
+        val = mant >> shift;
+        frac = mant & ((1u << shift) - 1);
+        if (frac) {
+            uint32_t half = 1u << (shift - 1);
+
+            if (!truncate && (frac > half || (frac == half && (val & 1)))) {
+                val++;
+            }
+            float_raise(float_flag_inexact, s);
+        }
+    }
+    *r = bits >> 31 ? -val : val;
+    return true;
+}
+
+static inline int32_t x86_float32_to_int32_rnd(float32 a, float_status *s)
+{
+    int32_t r;
+
+    if (get_float_rounding_mode(s) == float_round_nearest_even &&
+        x86_float32_to_int32_fast(a, false, s, &r)) {
+        return r;
+    }
+    return x86_float32_to_int32(a, s);
+}
+
+static inline int32_t x86_float32_to_int32_trunc(float32 a, float_status *s)
+{
+    int32_t r;
+
+    if (x86_float32_to_int32_fast(a, true, s, &r)) {
+        return r;
+    }
+    return x86_float32_to_int32_round_to_zero(a, s);
+}
 #endif
 
 void glue(helper_cvtps2dq, SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 {
     int i;
     for (i = 0; i < 2 << SHIFT; i++) {
-        d->ZMM_L(i) = x86_float32_to_int32(s->ZMM_S(i), &env->sse_status);
+        d->ZMM_L(i) = x86_float32_to_int32_rnd(s->ZMM_S(i), &env->sse_status);
     }
 }
 
@@ -749,8 +919,8 @@ void glue(helper_cvtpd2dq, SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 #if SHIFT == 1
 void helper_cvtps2pi(CPUX86State *env, MMXReg *d, ZMMReg *s)
 {
-    d->MMX_L(0) = x86_float32_to_int32(s->ZMM_S(0), &env->sse_status);
-    d->MMX_L(1) = x86_float32_to_int32(s->ZMM_S(1), &env->sse_status);
+    d->MMX_L(0) = x86_float32_to_int32_rnd(s->ZMM_S(0), &env->sse_status);
+    d->MMX_L(1) = x86_float32_to_int32_rnd(s->ZMM_S(1), &env->sse_status);
 }
 
 void helper_cvtpd2pi(CPUX86State *env, MMXReg *d, ZMMReg *s)
@@ -761,7 +931,7 @@ void helper_cvtpd2pi(CPUX86State *env, MMXReg *d, ZMMReg *s)
 
 int32_t helper_cvtss2si(CPUX86State *env, ZMMReg *s)
 {
-    return x86_float32_to_int32(s->ZMM_S(0), &env->sse_status);
+    return x86_float32_to_int32_rnd(s->ZMM_S(0), &env->sse_status);
 }
 
 int32_t helper_cvtsd2si(CPUX86State *env, ZMMReg *s)
@@ -787,8 +957,8 @@ void glue(helper_cvttps2dq, SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 {
     int i;
     for (i = 0; i < 2 << SHIFT; i++) {
-        d->ZMM_L(i) = x86_float32_to_int32_round_to_zero(s->ZMM_S(i),
-                                                         &env->sse_status);
+        d->ZMM_L(i) = x86_float32_to_int32_trunc(s->ZMM_S(i),
+                                                 &env->sse_status);
     }
 }
 
@@ -807,8 +977,8 @@ void glue(helper_cvttpd2dq, SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 #if SHIFT == 1
 void helper_cvttps2pi(CPUX86State *env, MMXReg *d, ZMMReg *s)
 {
-    d->MMX_L(0) = x86_float32_to_int32_round_to_zero(s->ZMM_S(0), &env->sse_status);
-    d->MMX_L(1) = x86_float32_to_int32_round_to_zero(s->ZMM_S(1), &env->sse_status);
+    d->MMX_L(0) = x86_float32_to_int32_trunc(s->ZMM_S(0), &env->sse_status);
+    d->MMX_L(1) = x86_float32_to_int32_trunc(s->ZMM_S(1), &env->sse_status);
 }
 
 void helper_cvttpd2pi(CPUX86State *env, MMXReg *d, ZMMReg *s)
@@ -819,7 +989,7 @@ void helper_cvttpd2pi(CPUX86State *env, MMXReg *d, ZMMReg *s)
 
 int32_t helper_cvttss2si(CPUX86State *env, ZMMReg *s)
 {
-    return x86_float32_to_int32_round_to_zero(s->ZMM_S(0), &env->sse_status);
+    return x86_float32_to_int32_trunc(s->ZMM_S(0), &env->sse_status);
 }
 
 int32_t helper_cvttsd2si(CPUX86State *env, ZMMReg *s)
