@@ -1365,6 +1365,25 @@ int main(int argc, char **argv)
     fprintf(stderr, "xemu_commit: %s\n", xemu_commit);
     fprintf(stderr, "xemu_date: %s\n", xemu_date);
 
+    /*
+     * Reserve one physical core for the vCPU thread. This must run here, on
+     * the process main thread and before any other thread is created, so
+     * that qemu_main, the display and driver threads all start off the
+     * reserved core. Failure is harmless: affinity is left untouched.
+     * Set XEMU_NO_EXCLUSIVE_CORE to skip it.
+     */
+    if (!getenv("XEMU_NO_EXCLUSIVE_CORE")) {
+        int ret = qemu_exclusive_core_init();
+
+        if (ret == 0) {
+            fprintf(stderr, "xemu: reserved one CPU core for the vCPU\n");
+        } else {
+            fprintf(stderr, "xemu: exclusive vCPU core not used: %s\n",
+                    ret == -ENOSPC ? "too few CPUs would remain"
+                                   : strerror(-ret));
+        }
+    }
+
     init_sdl_app_metadata();
 
     gArgc = argc;
