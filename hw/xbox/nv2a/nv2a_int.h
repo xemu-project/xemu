@@ -130,6 +130,7 @@ typedef struct NV2AState {
         uint32_t enabled_interrupts;
         hwaddr start;
         uint32_t raster;
+        uint64_t vblank_interval_ns;
     } pcrtc;
 
     struct {
@@ -139,10 +140,12 @@ typedef struct NV2AState {
         uint32_t video_clock_coeff;
         uint32_t general_control;
         uint32_t fp_vdisplay_end;
+        uint32_t fp_vtotal;
         uint32_t fp_vcrtc;
         uint32_t fp_vsync_end;
         uint32_t fp_vvalid_end;
         uint32_t fp_hdisplay_end;
+        uint32_t fp_htotal;
         uint32_t fp_hcrtc;
         uint32_t fp_hvalid_end;
     } pramdac;
@@ -163,6 +166,8 @@ typedef struct NV2ABlockInfo {
 extern const NV2ABlockInfo blocktable[NV_NUM_BLOCKS];
 
 void nv2a_update_irq(NV2AState *d);
+
+#define NV2A_DEFAULT_VBLANK_INTERVAL_NS 16666666ULL
 
 static inline
 void nv2a_reg_log_read(int block, hwaddr addr, unsigned int size, uint64_t val)
