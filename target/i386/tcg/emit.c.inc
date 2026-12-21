@@ -2029,6 +2029,8 @@ static void gen_FXRSTOR(DisasContext *s, X86DecodedInsn *decode)
         gen_NM_exception(s);
     } else {
         gen_helper_fxrstor(tcg_env, s->A0);
+        /* The FPU control word changes how we translate: end the TB. */
+        s->base.is_jmp = DISAS_EOB_NEXT;
     }
 }
 
@@ -4798,13 +4800,11 @@ static void gen_XRSTOR(DisasContext *s, X86DecodedInsn *decode)
 
     tcg_gen_concat_tl_i64(features, cpu_regs[R_EAX], cpu_regs[R_EDX]);
     gen_helper_xrstor(tcg_env, s->A0, features);
-    if (s->cpuid_7_0_ebx_features & CPUID_7_0_EBX_MPX) {
-        /*
-         * XRSTOR is how MPX is enabled, which changes how
-         * we translate.  Thus we need to end the TB.
-         */
-        s->base.is_jmp = DISAS_EOB_NEXT;
-    }
+    /*
+     * XRSTOR is how MPX is enabled, and it can load the FPU control word.
+     * Both change how we translate.  Thus we need to end the TB.
+     */
+    s->base.is_jmp = DISAS_EOB_NEXT;
 }
 
 static void gen_XSAVE(DisasContext *s, X86DecodedInsn *decode)
