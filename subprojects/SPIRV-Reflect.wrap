@@ -1,6 +1,6 @@
 [wrap-git]
 url = https://github.com/KhronosGroup/SPIRV-Reflect
-revision = f3e261fda74ca81b44d1941931c6b7b5fe236d0e
+revision = add6af02277f4dbe88319e90612cdc1721bf9815
 depth = 1
 
 [update]
