@@ -25,3 +25,10 @@ jobs:
     uses: xemu-project/xemu-test/.github/workflows/test-roswell.yml@wheel-202612101736
     with:
       xemu_build_configuration: release
+
+  coverage:
+    name: Coverage
+    uses: ./.github/workflows/coverage.yml
+    permissions:
+      contents: read
+      id-token: write
