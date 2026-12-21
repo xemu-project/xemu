@@ -39,6 +39,7 @@ GLuint g_controller_duke_tex, g_controller_s_tex, g_logo_tex, g_icon_tex, g_xmu_
 enum class ShaderType {
     Blit,
     BlitGamma, // FIMXE: Move to nv2a_get_framebuffer_surface
+    BlitGammaRect,
     Mask,
     Logo,
 };
@@ -63,7 +64,8 @@ typedef struct DecalShader_
 
 static DecalShader *g_decal_shader,
                    *g_logo_shader,
-                   *g_framebuffer_shader;
+                   *g_framebuffer_shader,
+                   *g_framebuffer_rect_shader;
 
 GLint Fbo::vp[4];
 GLint Fbo::original_fbo;
@@ -254,6 +256,27 @@ void main() {
 }
 )";
 
+    // As above, for a rectangle texture
+    const char *image_gamma_rect_frag_src = R"(
+#version 400 core
+uniform sampler2DRect tex;
+uniform uint palette[256];
+float gamma_ch(int ch, float col)
+{
+    return float(bitfieldExtract(palette[uint(col * 255.0)], ch*8, 8)) / 255.0;
+}
+
+vec4 gamma(vec4 col)
+{
+    return vec4(gamma_ch(0, col.r), gamma_ch(1, col.g), gamma_ch(2, col.b), col.a);
+}
+in  vec2 Texcoord;
+out vec4 out_Color;
+void main() {
+    out_Color.rgba = gamma(texture(tex, Texcoord * textureSize(tex)));
+}
+)";
+
     // Simple 2-color decal shader
     // - in_ColorFill is first pass
     // - Red channel of the texture is used as primary color, mixed with 1-Red for
@@ -281,6 +304,9 @@ void main() {
     case ShaderType::Mask: frag_src = mask_frag_src; break;
     // case ShaderType::Blit: frag_src = image_frag_src; break;
     case ShaderType::BlitGamma: frag_src = image_gamma_frag_src; break;
+    case ShaderType::BlitGammaRect:
+        frag_src = image_gamma_rect_frag_src;
+        break;
     case ShaderType::Logo: frag_src = xemu_logo_frag_src; break;
     default: assert(0);
     }
@@ -457,6 +483,7 @@ void InitCustomRendering(void)
     g_icon_tex = LoadTextureFromMemory(xemu_64x64_data, xemu_64x64_size, false);
 
     g_framebuffer_shader = NewDecalShader(ShaderType::BlitGamma);
+    g_framebuffer_rect_shader = NewDecalShader(ShaderType::BlitGammaRect);
 }
 
 static void RenderMeter(DecalShader *s, float x, float y, float width,
@@ -884,23 +911,26 @@ void ScaleDimensions(int src_width, int src_height, int max_width, int max_heigh
     }
 }
 
-void RenderFramebuffer(GLint tex, int width, int height, bool flip, float scale[2])
+void RenderFramebuffer(GLint tex, GLenum target, int width, int height,
+                       bool flip, float scale[2])
 {
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, tex);
+    glBindTexture(target, tex);
     
     switch (g_config.display.filtering) {
     case CONFIG_DISPLAY_FILTERING_LINEAR:
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     break;
     case CONFIG_DISPLAY_FILTERING_NEAREST:
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     break;
     }
 
-    DecalShader *s = g_framebuffer_shader;
+    DecalShader *s = target == GL_TEXTURE_RECTANGLE ?
+                         g_framebuffer_rect_shader :
+                         g_framebuffer_shader;
     s->flip = flip;
     glViewport(0, 0, width, height);
     glUseProgram(s->prog);
@@ -940,15 +970,16 @@ static float GetDisplayAspectRatio(int width, int height)
     }
 }
 
-void RenderFramebuffer(GLint tex, int width, int height, bool flip)
+void RenderFramebuffer(GLint tex, GLenum target, int width, int height,
+                       bool flip)
 {
     int tw, th;
     float scale[2];
 
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &tw);
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &th);
+    glBindTexture(target, tex);
+    glGetTexLevelParameteriv(target, 0, GL_TEXTURE_WIDTH, &tw);
+    glGetTexLevelParameteriv(target, 0, GL_TEXTURE_HEIGHT, &th);
 
     // Calculate scaling factors
     if (g_config.display.ui.fit == CONFIG_DISPLAY_UI_FIT_STRETCH) {
@@ -972,17 +1003,19 @@ void RenderFramebuffer(GLint tex, int width, int height, bool flip)
         }
     }
 
-    RenderFramebuffer(tex, width, height, flip, scale);
+    RenderFramebuffer(tex, target, width, height, flip, scale);
 }
 
-bool RenderFramebufferToPng(GLuint tex, bool flip, std::vector<uint8_t> &png, int max_width, int max_height)
+bool RenderFramebufferToPng(GLuint tex, GLenum target, bool flip,
+                            std::vector<uint8_t> &png, int max_width,
+                            int max_height)
 {
     int width, height;
 
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &width);
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &height);
+    glBindTexture(target, tex);
+    glGetTexLevelParameteriv(target, 0, GL_TEXTURE_WIDTH, &width);
+    glGetTexLevelParameteriv(target, 0, GL_TEXTURE_HEIGHT, &height);
 
     width = height * GetDisplayAspectRatio(width, height);
 
@@ -998,7 +1031,7 @@ bool RenderFramebufferToPng(GLuint tex, bool flip, std::vector<uint8_t> &png, in
     bool blend = glIsEnabled(GL_BLEND);
     if (blend) glDisable(GL_BLEND);
     float scale[2] = {1.0, 1.0};
-    RenderFramebuffer(tex, width, height, !flip, scale);
+    RenderFramebuffer(tex, target, width, height, !flip, scale);
     if (blend) glEnable(GL_BLEND);
     glPixelStorei(GL_PACK_ROW_LENGTH, width);
     glPixelStorei(GL_PACK_IMAGE_HEIGHT, height);
@@ -1009,13 +1042,13 @@ bool RenderFramebufferToPng(GLuint tex, bool flip, std::vector<uint8_t> &png, in
     return fpng::fpng_encode_image_to_memory(pixels.data(), width, height, 3, png);
 }
 
-void SaveScreenshot(GLuint tex, bool flip)
+void SaveScreenshot(GLuint tex, GLenum target, bool flip)
 {
     Error *err = NULL;
     char fname[128];
     std::vector<uint8_t> png;
 
-    if (RenderFramebufferToPng(tex, flip, png)) {
+    if (RenderFramebufferToPng(tex, target, flip, png)) {
         time_t t = time(NULL);
         struct tm *tmp = localtime(&t);
         if (tmp) {

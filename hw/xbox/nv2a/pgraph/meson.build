@@ -1,5 +1,6 @@
 specific_ss.add(files(
 	'pgraph.c',
+	'prim_rewrite.c',
 	'profile.c',
 	'rdi.c',
 	's3tc.c',

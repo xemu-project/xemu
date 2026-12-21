@@ -29,6 +29,91 @@ package_wincross() {
     python3 ./scripts/gen-license.py --platform windows > dist/LICENSE.txt
 }
 
+# Version of the Vulkan SDK providing the Vulkan loader and KosmicKrisp driver
+# that are bundled with macOS builds. When changing it, update their licenses
+# with scripts/download-vulkan-sdk-licenses.py.
+vulkan_sdk_version=1.4.363.1
+vulkan_sdk_sha256=a65c707cf0a32bf8c2ca6b9af1985b7af61dbadfc19b352dae51a323f3a547a6
+
+vulkan_sdk_path="${PWD}/macos-libs/vulkan-sdk-${vulkan_sdk_version}"
+
+# Download the Vulkan SDK, keeping only the files that get bundled
+download_macos_vulkan_sdk() {
+    if [[ -d "${vulkan_sdk_path}" ]]; then
+        return
+    fi
+
+    local sdk_name="vulkansdk-macOS-${vulkan_sdk_version}"
+    local sdk_zip="vulkansdk-macos-${vulkan_sdk_version}.zip"
+    local tmp_path="${PWD}/macos-pkgs/vulkan-sdk-tmp"
+    rm -rf "${tmp_path}" "${PWD}"/macos-libs/vulkan-sdk-*
+    mkdir -p "${tmp_path}"
+
+    echo "Downloading Vulkan SDK ${vulkan_sdk_version}..."
+    curl -fL --retry 3 -o "${tmp_path}/${sdk_zip}" \
+        "https://sdk.lunarg.com/sdk/download/${vulkan_sdk_version}/mac/${sdk_zip}"
+    echo "${vulkan_sdk_sha256}  ${tmp_path}/${sdk_zip}" | shasum -a 256 -c -
+    unzip -q "${tmp_path}/${sdk_zip}" -d "${tmp_path}"
+
+    # Install to a temporary location, without touching any system directories
+    local src_path="${tmp_path}/sdk"
+    "${tmp_path}/${sdk_name}.app/Contents/MacOS/${sdk_name}" \
+        --root "${src_path}" \
+        --accept-licenses --default-answer --confirm-command install copy_only=1
+
+    local dst_path="${tmp_path}/vulkan-sdk"
+    mkdir -p "${dst_path}/macOS/lib" "${dst_path}/macOS/share/vulkan/icd.d"
+    cp -a "${src_path}/VERSIONS.txt" "${dst_path}/"
+    cp -a "${src_path}/macOS/lib/"libvulkan.1*.dylib \
+          "${src_path}/macOS/lib/libvulkan_kosmickrisp.dylib" \
+          "${dst_path}/macOS/lib/"
+    cp -a "${src_path}/macOS/share/vulkan/icd.d/libkosmickrisp_icd.json" \
+          "${dst_path}/macOS/share/vulkan/icd.d/"
+    mv "${dst_path}" "${vulkan_sdk_path}"
+    rm -rf "${tmp_path}"
+}
+
+# Bundle the Vulkan loader and KosmicKrisp driver from the Vulkan SDK
+bundle_macos_vulkan() {
+    local lib_path="${1}"
+    local lib_rpath="${2}"
+    local icd_path=dist/xemu.app/Contents/Resources/vulkan/icd.d
+
+    local loader="${vulkan_sdk_path}/macOS/lib/libvulkan.1.dylib"
+    local manifest="${vulkan_sdk_path}/macOS/share/vulkan/icd.d/libkosmickrisp_icd.json"
+
+    # The driver path in the manifest may be relative to the manifest
+    local driver
+    driver="$(python3 -c 'import json, os, sys
+m = sys.argv[1]
+print(os.path.join(os.path.dirname(m), json.load(open(m))["ICD"]["library_path"]))
+' "${manifest}")"
+
+    mkdir -p "${lib_path}" "${icd_path}"
+    cp -L "${loader}" "${lib_path}/libvulkan.1.dylib"
+    cp -L "${driver}" "${lib_path}/libvulkan_kosmickrisp.dylib"
+    chmod u+w "${lib_path}/libvulkan.1.dylib" "${lib_path}/libvulkan_kosmickrisp.dylib"
+    install_name_tool -id "@rpath/libvulkan.1.dylib" "${lib_path}/libvulkan.1.dylib"
+    install_name_tool -id "@rpath/libvulkan_kosmickrisp.dylib" \
+        "${lib_path}/libvulkan_kosmickrisp.dylib"
+
+    # Copy in any driver dylib dependencies
+    dylibbundler -cd -of -b -x "${lib_path}/libvulkan_kosmickrisp.dylib" \
+        -d "${lib_path}/" \
+        -p "@executable_path/${lib_rpath}/"
+    codesign -s - -f "${lib_path}/libvulkan.1.dylib" \
+                     "${lib_path}/libvulkan_kosmickrisp.dylib"
+
+    # The loader is opened by name at runtime, through the executable's rpath,
+    # and searches the bundle for driver manifests
+    python3 -c 'import json, sys
+m = json.load(open(sys.argv[1]))
+m["ICD"]["library_path"] = sys.argv[2]
+json.dump(m, open(sys.argv[3], "w"), indent=4)
+' "${manifest}" "../../../Libraries/${target_arch}/libvulkan_kosmickrisp.dylib" \
+        "${icd_path}/kosmickrisp_icd.json"
+}
+
 package_macos() {
     rm -rf dist
 
@@ -44,6 +129,16 @@ package_macos() {
         -d ${lib_path}/ \
         -p "@executable_path/${lib_rpath}/" \
         -s ${PWD}/macos-libs/${target_arch}/opt/local/lib/
+
+    # dylibbundler maps every build rpath to the same path, and dyld refuses to
+    # load an executable with duplicate rpaths
+    while [[ "$(otool -l "${exe_path}" | grep -c "path @executable_path/${lib_rpath}/ ")" -gt 1 ]]; do
+        install_name_tool -delete_rpath "@executable_path/${lib_rpath}/" "${exe_path}"
+    done
+
+    if [[ "${target_arch}" == "arm64" ]]; then
+        bundle_macos_vulkan "${lib_path}" "${lib_rpath}"
+    fi
 
     # Fixup some paths dylibbundler missed
     for dep in $(otool -L "$exe_path" | grep -e '/opt/local/' | cut -d' ' -f1); do
@@ -83,7 +178,11 @@ package_macos() {
     plutil -replace CFBundleVersion            -string "${xemu_version}" dist/xemu.app/Contents/Info.plist
 
     codesign --force --deep --preserve-metadata=entitlements,requirements,flags,runtime --sign - "${exe_path}"
-    python3 ./scripts/gen-license.py --version-file=macos-libs/$target_arch/INSTALLED > dist/LICENSE.txt
+    local license_opts=("--version-file=macos-libs/${target_arch}/INSTALLED")
+    if [[ "${target_arch}" == "arm64" ]]; then
+        license_opts+=("--vulkan-sdk=${vulkan_sdk_path}")
+    fi
+    python3 ./scripts/gen-license.py "${license_opts[@]}" > dist/LICENSE.txt
 }
 
 package_linux() {
@@ -230,6 +329,9 @@ case "$platform" in # Adjust compilation options based on platform
         fi
 
         python3 ./scripts/download-macos-libs.py ${target_arch}
+        if [[ "${target_arch}" == "arm64" ]]; then
+            download_macos_vulkan_sdk
+        fi
         lib_prefix=${PWD}/macos-libs/${target_arch}/opt/local
         export CFLAGS="${CFLAGS} \
                        -arch ${target_arch} \

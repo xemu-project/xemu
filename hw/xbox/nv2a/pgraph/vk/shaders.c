@@ -25,8 +25,9 @@
 #define VSH_UBO_BINDING 0
 #define PSH_UBO_BINDING 1
 #define PSH_TEX_BINDING 2
-
-const size_t MAX_UNIFORM_ATTR_VALUES_SIZE = NV2A_VERTEXSHADER_ATTRIBUTES * 4 * sizeof(float);
+#define VSH_VERTEX_DATA_BINDING (PSH_TEX_BINDING + NV2A_MAX_TEXTURES)
+#define VSH_PRIM_DATA_BINDING (VSH_VERTEX_DATA_BINDING + 1)
+#define NUM_BINDINGS (VSH_PRIM_DATA_BINDING + 1)
 
 static void create_descriptor_pool(PGRAPHState *pg)
 {
@@ -42,6 +43,10 @@ static void create_descriptor_pool(PGRAPHState *pg)
         {
             .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
             .descriptorCount = NV2A_MAX_TEXTURES * num_sets,
+        },
+        {
+            .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .descriptorCount = 2 * num_sets,
         }
     };
 
@@ -68,7 +73,7 @@ static void create_descriptor_set_layout(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
 
-    VkDescriptorSetLayoutBinding bindings[2 + NV2A_MAX_TEXTURES];
+    VkDescriptorSetLayoutBinding bindings[NUM_BINDINGS];
 
     bindings[0] = (VkDescriptorSetLayoutBinding){
         .binding = VSH_UBO_BINDING,
@@ -88,6 +93,14 @@ static void create_descriptor_set_layout(PGRAPHState *pg)
             .descriptorCount = 1,
             .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
             .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+        };
+    }
+    for (int i = VSH_VERTEX_DATA_BINDING; i <= VSH_PRIM_DATA_BINDING; i++) {
+        bindings[i] = (VkDescriptorSetLayoutBinding){
+            .binding = i,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
         };
     }
     VkDescriptorSetLayoutCreateInfo layout_info = {
@@ -146,7 +159,8 @@ void pgraph_vk_update_descriptor_sets(PGRAPHState *pg)
         !r->storage_buffers[BUFFER_UNIFORM_STAGING].buffer_offset;
 
     if (!(r->shader_bindings_changed || r->texture_bindings_changed ||
-          (r->descriptor_set_index == 0) || need_uniform_write)) {
+          (r->descriptor_set_index == 0) || need_uniform_write ||
+          r->vertex_data_buffer != r->bound_vertex_data_buffer)) {
         return; // Nothing changed
     }
 
@@ -171,7 +185,7 @@ void pgraph_vk_update_descriptor_sets(PGRAPHState *pg)
         need_uniform_write = true;
     }
 
-    VkWriteDescriptorSet descriptor_writes[2 + NV2A_MAX_TEXTURES];
+    VkWriteDescriptorSet descriptor_writes[NUM_BINDINGS];
 
     assert(r->descriptor_set_index < ARRAY_SIZE(r->descriptor_sets));
 
@@ -223,7 +237,31 @@ void pgraph_vk_update_descriptor_sets(PGRAPHState *pg)
         };
     }
 
-    vkUpdateDescriptorSets(r->device, 6, descriptor_writes, 0, NULL);
+    VkDescriptorBufferInfo storage_buffer_infos[] = {
+        {
+            .buffer = r->storage_buffers[r->vertex_data_buffer].buffer,
+            .range = VK_WHOLE_SIZE,
+        },
+        {
+            .buffer = r->storage_buffers[BUFFER_PRIM].buffer,
+            .range = VK_WHOLE_SIZE,
+        },
+    };
+    for (int i = 0; i < ARRAY_SIZE(storage_buffer_infos); i++) {
+        descriptor_writes[VSH_VERTEX_DATA_BINDING + i] = (VkWriteDescriptorSet){
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = r->descriptor_sets[r->descriptor_set_index],
+            .dstBinding = VSH_VERTEX_DATA_BINDING + i,
+            .dstArrayElement = 0,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .descriptorCount = 1,
+            .pBufferInfo = &storage_buffer_infos[i],
+        };
+    }
+    r->bound_vertex_data_buffer = r->vertex_data_buffer;
+
+    vkUpdateDescriptorSets(r->device, ARRAY_SIZE(descriptor_writes),
+                           descriptor_writes, 0, NULL);
 
     r->descriptor_set_index++;
 }
@@ -264,25 +302,16 @@ static void shader_cache_entry_init(Lru *lru, LruNode *node, const void *state)
 
     ShaderModuleCacheKey key;
 
-    bool need_geometry_shader = pgraph_glsl_need_geom(&binding->state.geom);
-    if (need_geometry_shader) {
-        memset(&key, 0, sizeof(key));
-        key.kind = VK_SHADER_STAGE_GEOMETRY_BIT;
-        key.geom.state = binding->state.geom;
-        key.geom.glsl_opts.vulkan = true;
-        binding->geom.module_info = get_and_ref_shader_module_for_key(r, &key);
-    } else {
-        binding->geom.module_info = NULL;
-    }
-
     memset(&key, 0, sizeof(key));
     key.kind = VK_SHADER_STAGE_VERTEX_BIT;
     key.vsh.state = binding->state.vsh;
     key.vsh.glsl_opts.vulkan = true;
-    key.vsh.glsl_opts.prefix_outputs = need_geometry_shader;
-    key.vsh.glsl_opts.use_push_constants_for_uniform_attrs =
-        r->use_push_constants_for_uniform_attrs;
+    key.vsh.glsl_opts.storage_buffers = true;
+    key.vsh.glsl_opts.max_push_constants_size =
+        r->device_props.limits.maxPushConstantsSize;
     key.vsh.glsl_opts.ubo_binding = VSH_UBO_BINDING;
+    key.vsh.glsl_opts.vertex_data_binding = VSH_VERTEX_DATA_BINDING;
+    key.vsh.glsl_opts.prim_data_binding = VSH_PRIM_DATA_BINDING;
     binding->vsh.module_info = get_and_ref_shader_module_for_key(r, &key);
 
     memset(&key, 0, sizeof(key));
@@ -303,7 +332,6 @@ static void shader_cache_entry_post_evict(Lru *lru, LruNode *node)
 
     ShaderModuleInfo *modules[] = {
         snode->vsh.module_info,
-        snode->geom.module_info,
         snode->psh.module_info,
     };
     for (int i = 0; i < ARRAY_SIZE(modules); i++) {
@@ -333,10 +361,6 @@ static void shader_module_cache_entry_init(Lru *lru, LruNode *node,
     case VK_SHADER_STAGE_VERTEX_BIT:
         code = pgraph_glsl_gen_vsh(&module->key.vsh.state,
                                    module->key.vsh.glsl_opts);
-        break;
-    case VK_SHADER_STAGE_GEOMETRY_BIT:
-        code = pgraph_glsl_gen_geom(&module->key.geom.state,
-                                    module->key.geom.glsl_opts);
         break;
     case VK_SHADER_STAGE_FRAGMENT_BIT:
         code = pgraph_glsl_gen_psh(&module->key.psh.state,
@@ -519,17 +543,11 @@ void pgraph_vk_bind_shaders(PGRAPHState *pg)
 
 void pgraph_vk_init_shaders(PGRAPHState *pg)
 {
-    PGRAPHVkState *r = pg->vk_renderer_state;
-
     pgraph_vk_init_glsl_compiler();
     create_descriptor_pool(pg);
     create_descriptor_set_layout(pg);
     create_descriptor_sets(pg);
     shader_cache_init(pg);
-
-    r->use_push_constants_for_uniform_attrs =
-        (r->device_props.limits.maxPushConstantsSize >=
-         MAX_UNIFORM_ATTR_VALUES_SIZE);
 }
 
 void pgraph_vk_finalize_shaders(PGRAPHState *pg)
