@@ -896,7 +896,8 @@ static bool check_surface_to_texture_compatiblity(const SurfaceBinding *surface,
     }
 
     if (surface->color && !surface->swizzle) {
-        if (shape->width > surface->width || shape->height > surface->height) {
+        if (shape->width == 0 || shape->height == 0 ||
+            shape->width > surface->width || shape->height > surface->height) {
             return false;
         }
     } else {

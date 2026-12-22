@@ -365,7 +365,8 @@ bool pgraph_gl_check_surface_to_texture_compatibility(
     }
 
     if (surface->color && !surface->swizzle) {
-        if (shape->width > surface->width || shape->height > surface->height) {
+        if (shape->width == 0 || shape->height == 0 ||
+            shape->width > surface->width || shape->height > surface->height) {
             return false;
         }
     } else {
