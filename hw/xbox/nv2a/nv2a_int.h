@@ -73,6 +73,7 @@ typedef struct NV2AState {
     /*< public >*/
 
     qemu_irq irq;
+    QEMUBH *update_irq_bh;
     bool exiting;
 
     VGACommonState vga;
@@ -163,6 +164,9 @@ typedef struct NV2ABlockInfo {
 extern const NV2ABlockInfo blocktable[NV_NUM_BLOCKS];
 
 void nv2a_update_irq(NV2AState *d);
+/* Updates the IRQ line from the main loop. For callers that cannot take the
+ * BQL (e.g., the PFIFO thread). */
+void nv2a_schedule_update_irq(NV2AState *d);
 
 static inline
 void nv2a_reg_log_read(int block, hwaddr addr, unsigned int size, uint64_t val)

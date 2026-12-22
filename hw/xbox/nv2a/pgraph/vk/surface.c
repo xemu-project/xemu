@@ -518,15 +518,22 @@ static void download_surface(NV2AState *d, SurfaceBinding *surface, bool force)
 void pgraph_vk_wait_for_surface_download(SurfaceBinding *surface)
 {
     NV2AState *d = g_nv2a;
+    PGRAPHState *pg = &d->pgraph;
 
-    if (qatomic_read(&surface->draw_dirty)) {
-        qemu_mutex_lock(&d->pfifo.lock);
-        qemu_event_reset(&d->pgraph.vk_renderer_state->downloads_complete);
-        qatomic_set(&surface->download_pending, true);
-        qatomic_set(&d->pgraph.vk_renderer_state->downloads_pending, true);
-        pfifo_kick(d);
-        qemu_mutex_unlock(&d->pfifo.lock);
-        qemu_event_wait(&d->pgraph.vk_renderer_state->downloads_complete);
+    if (!qatomic_read(&surface->draw_dirty)) {
+        return;
+    }
+
+    qemu_mutex_lock(&pg->lock);
+    bool wait_for_download = surface->draw_dirty;
+    if (wait_for_download) {
+        surface->download_pending = true;
+        pgraph_request_surface_downloads(d);
+    }
+    qemu_mutex_unlock(&pg->lock);
+
+    if (wait_for_download) {
+        pgraph_wait_for_surface_downloads(d);
     }
 }
 
@@ -539,8 +546,7 @@ void pgraph_vk_process_pending_downloads(NV2AState *d)
         download_surface(d, surface, false);
     }
 
-    qatomic_set(&r->downloads_pending, false);
-    qemu_event_set(&r->downloads_complete);
+    pgraph_complete_surface_downloads(d);
 }
 
 void pgraph_vk_download_dirty_surfaces(NV2AState *d)
@@ -563,6 +569,10 @@ static void surface_access_callback(void *opaque, MemoryRegion *mr, hwaddr addr,
     qemu_mutex_lock(&d->pgraph.lock);
 
     PGRAPHVkState *r = d->pgraph.vk_renderer_state;
+    if (!r || d->pgraph.renderer->type != CONFIG_DISPLAY_RENDERER_VULKAN) {
+        qemu_mutex_unlock(&d->pgraph.lock);
+        return;
+    }
     bool wait_for_downloads = false;
 
     SurfaceBinding *surface;
@@ -589,15 +599,14 @@ static void surface_access_callback(void *opaque, MemoryRegion *mr, hwaddr addr,
         }
     }
 
+    if (wait_for_downloads) {
+        pgraph_request_surface_downloads(d);
+    }
+
     qemu_mutex_unlock(&d->pgraph.lock);
 
     if (wait_for_downloads) {
-        qemu_mutex_lock(&d->pfifo.lock);
-        qemu_event_reset(&r->downloads_complete);
-        qatomic_set(&r->downloads_pending, true);
-        pfifo_kick(d);
-        qemu_mutex_unlock(&d->pfifo.lock);
-        qemu_event_wait(&r->downloads_complete);
+        pgraph_wait_for_surface_downloads(d);
     }
 }
 
@@ -1735,8 +1744,6 @@ void pgraph_vk_init_surfaces(PGRAPHState *pg)
     QTAILQ_INIT(&r->surfaces);
     QTAILQ_INIT(&r->invalid_surfaces);
 
-    r->downloads_pending = false;
-    qemu_event_init(&r->downloads_complete, false);
     qemu_event_init(&r->dirty_surfaces_download_complete, false);
 
     r->color_binding = NULL;

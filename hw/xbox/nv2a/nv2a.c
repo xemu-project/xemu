@@ -250,6 +250,17 @@ static void nv2a_init_memory(NV2AState *d, MemoryRegion *ram)
                        pfifo_thread, d, QEMU_THREAD_JOINABLE);
 }
 
+static void nv2a_update_irq_bh(void *opaque)
+{
+    NV2AState *d = opaque;
+    nv2a_update_irq(d);
+}
+
+void nv2a_schedule_update_irq(NV2AState *d)
+{
+    qemu_bh_schedule(d->update_irq_bh);
+}
+
 static void nv2a_init_vga(NV2AState *d)
 {
     VGACommonState *vga = &d->vga;
@@ -373,6 +384,8 @@ static void nv2a_realize(PCIDevice *dev, Error **errp)
     qemu_mutex_init(&d->pfifo.lock);
     qemu_cond_init(&d->pfifo.fifo_cond);
     qemu_cond_init(&d->pfifo.fifo_idle_cond);
+
+    d->update_irq_bh = qemu_bh_new(nv2a_update_irq_bh, d);
 }
 
 static void nv2a_exitfn(PCIDevice *dev)
@@ -384,6 +397,9 @@ static void nv2a_exitfn(PCIDevice *dev)
 
     qemu_cond_broadcast(&d->pfifo.fifo_cond);
     qemu_thread_join(&d->pfifo.thread);
+
+    qemu_bh_delete(d->update_irq_bh);
+    d->update_irq_bh = NULL;
 
     pgraph_destroy(&d->pgraph);
 }
@@ -409,6 +425,11 @@ static void nv2a_vm_state_change(void *opaque, bool running, RunState state)
         pgraph_pre_savevm_wait(d);
         bql_lock();
         nv2a_lock_fifo(d);
+
+        /* Handle any scheduled IRQ update synchronously now so the saved IRQ
+         * state is current. */
+        qemu_bh_cancel(d->update_irq_bh);
+        nv2a_update_irq(d);
     } else if (state == RUN_STATE_RESTORE_VM) {
         nv2a_lock_fifo(d);
         qatomic_set(&d->pfifo.halt, true);
@@ -438,6 +459,7 @@ static int nv2a_pre_load(void *opaque)
 {
     NV2AState *d = opaque;
     nv2a_lock_fifo(d);
+    qemu_bh_cancel(d->update_irq_bh);
     return 0;
 }
 
