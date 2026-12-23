@@ -617,4 +617,13 @@ void tcg_gen_sqrt_f64(TCGv_f64 ret, TCGv_f64 arg);
 void tcg_gen_sub_f32(TCGv_f32 ret, TCGv_f32 arg1, TCGv_f32 arg2);
 void tcg_gen_sub_f64(TCGv_f64 ret, TCGv_f64 arg1, TCGv_f64 arg2);
 
+enum {
+    TCG_FP_ARITH_ADD,
+    TCG_FP_ARITH_SUB,
+    TCG_FP_ARITH_MUL,
+    TCG_FP_ARITH_DIV,
+    TCG_FP_ARITH_SQRT,
+};
+void tcg_gen_fp_arith_s(TCGv_f64 ret, TCGv_f64 arg1, TCGv_f64 arg2, int op);
+
 #endif /* TCG_TCG_OP_COMMON_H */
