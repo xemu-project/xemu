@@ -400,6 +400,7 @@ static void shader_load_from_disk(PGRAPHState *pg, uint64_t hash)
     qemu_mutex_lock(&r->shader_cache_lock);
     if (lru_contains_hash(&r->shader_cache, hash)) {
         qemu_mutex_unlock(&r->shader_cache_lock);
+        g_free(shader_path);
         return;
     }
     qemu_mutex_unlock(&r->shader_cache_lock);
@@ -419,7 +420,7 @@ static void shader_load_from_disk(PGRAPHState *pg, uint64_t hash)
             } \
         } while (0)
 
-    #define READ_AND_MATCH_CACHE_STRING(cached, expected, extra_bytes)     \
+    #define READ_AND_MATCH_CACHE_STRING(cached, expected)                  \
         do {                                                               \
             uint64_t len;                                                  \
             READ_OR_ERR(&len, sizeof(len));                                \
@@ -427,7 +428,7 @@ static void shader_load_from_disk(PGRAPHState *pg, uint64_t hash)
                 fclose(shader_file);                                       \
                 goto error;                                                \
             }                                                              \
-            (cached) = g_malloc(len + (extra_bytes));                      \
+            (cached) = g_malloc(len);                                      \
             READ_OR_ERR((cached), len);                                    \
             if ((cached)[len - 1] != '\0' ||                               \
                 strcmp((cached), (expected)) != 0) {                       \
@@ -436,9 +437,9 @@ static void shader_load_from_disk(PGRAPHState *pg, uint64_t hash)
             }                                                              \
         } while (0)
 
-    READ_AND_MATCH_CACHE_STRING(cached_xemu_version, xemu_version, 1);
-    READ_AND_MATCH_CACHE_STRING(cached_gl_vendor, shader_gl_vendor, 0);
-    READ_AND_MATCH_CACHE_STRING(cached_gl_version, shader_gl_version, 0);
+    READ_AND_MATCH_CACHE_STRING(cached_xemu_version, xemu_version);
+    READ_AND_MATCH_CACHE_STRING(cached_gl_vendor, shader_gl_vendor);
+    READ_AND_MATCH_CACHE_STRING(cached_gl_version, shader_gl_version);
 
     READ_OR_ERR(&program_binary_format, sizeof(program_binary_format));
     READ_OR_ERR(&state, sizeof(state));
@@ -463,6 +464,7 @@ static void shader_load_from_disk(PGRAPHState *pg, uint64_t hash)
     /* If we happened to regenerate this shader already, then we may as well use the new one */
     if (binding->initialized) {
         qemu_mutex_unlock(&r->shader_cache_lock);
+        g_free(program_buffer);
         return;
     }
 
