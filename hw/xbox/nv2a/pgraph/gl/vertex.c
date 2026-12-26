@@ -210,19 +210,21 @@ unsigned int pgraph_gl_bind_inline_array(NV2AState *d)
             continue;
         }
 
-        /* FIXME: Double check */
-        offset = ROUND_UP(offset, attr->size);
         attr->inline_array_offset = offset;
         NV2A_DPRINTF("bind inline attribute %d size=%d, count=%d\n",
             i, attr->size, attr->count);
         offset += attr->size * attr->count;
-        offset = ROUND_UP(offset, attr->size);
+        offset = (offset + 3) & ~3;
     }
 
     unsigned int vertex_size = offset;
     unsigned int index_count = pg->inline_array_length*4 / vertex_size;
 
     NV2A_DPRINTF("draw inline array %d, %d\n", vertex_size, index_count);
+
+    if (!index_count) {
+        return 0;
+    }
 
     nv2a_profile_inc_counter(NV2A_PROF_GEOM_BUFFER_UPDATE_2);
     glBindBuffer(GL_ARRAY_BUFFER, r->gl_inline_array_buffer);
