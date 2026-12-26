@@ -254,6 +254,9 @@ static void generate_shaders(PGRAPHGLState *r, ShaderBinding *binding)
 
 static const char *shader_gl_vendor = NULL;
 static const char *shader_gl_version = NULL;
+static uint64_t xemu_version_len;
+static uint64_t gl_vendor_len;
+static uint64_t gl_version_len;
 
 static void shader_create_cache_folder(void)
 {
@@ -389,9 +392,6 @@ static void shader_load_from_disk(PGRAPHState *pg, uint64_t hash)
     char *cached_gl_version = NULL;
     void *program_buffer = NULL;
 
-    uint64_t cached_xemu_version_len;
-    uint64_t gl_vendor_len;
-    uint64_t gl_version_len;
     GLenum program_binary_format;
     ShaderState state;
     size_t shader_size;
@@ -401,6 +401,7 @@ static void shader_load_from_disk(PGRAPHState *pg, uint64_t hash)
     qemu_mutex_lock(&r->shader_cache_lock);
     if (lru_contains_hash(&r->shader_cache, hash)) {
         qemu_mutex_unlock(&r->shader_cache_lock);
+        g_free(shader_path);
         return;
     }
     qemu_mutex_unlock(&r->shader_cache_lock);
@@ -420,32 +421,26 @@ static void shader_load_from_disk(PGRAPHState *pg, uint64_t hash)
             } \
         } while (0)
 
-    READ_OR_ERR(&cached_xemu_version_len, sizeof(cached_xemu_version_len));
+    #define READ_AND_MATCH_CACHE_STRING(cached, expected)                  \
+        do {                                                               \
+            uint64_t len;                                                  \
+            READ_OR_ERR(&len, sizeof(len));                                \
+            if (len == 0 || len > 1024) {                                  \
+                fclose(shader_file);                                       \
+                goto error;                                                \
+            }                                                              \
+            (cached) = g_malloc(len);                                      \
+            READ_OR_ERR((cached), len);                                    \
+            if ((cached)[len - 1] != '\0' ||                               \
+                strcmp((cached), (expected)) != 0) {                       \
+                fclose(shader_file);                                       \
+                goto error;                                                \
+            }                                                              \
+        } while (0)
 
-    cached_xemu_version = g_malloc(cached_xemu_version_len +1);
-    READ_OR_ERR(cached_xemu_version, cached_xemu_version_len);
-    if (strcmp(cached_xemu_version, xemu_version) != 0) {
-        fclose(shader_file);
-        goto error;
-    }
-
-    READ_OR_ERR(&gl_vendor_len, sizeof(gl_vendor_len));
-
-    cached_gl_vendor = g_malloc(gl_vendor_len);
-    READ_OR_ERR(cached_gl_vendor, gl_vendor_len);
-    if (strcmp(cached_gl_vendor, shader_gl_vendor) != 0) {
-        fclose(shader_file);
-        goto error;
-    }
-
-    READ_OR_ERR(&gl_version_len, sizeof(gl_version_len));
-
-    cached_gl_version = g_malloc(gl_version_len);
-    READ_OR_ERR(cached_gl_version, gl_version_len);
-    if (strcmp(cached_gl_version, shader_gl_version) != 0) {
-        fclose(shader_file);
-        goto error;
-    }
+    READ_AND_MATCH_CACHE_STRING(cached_xemu_version, xemu_version);
+    READ_AND_MATCH_CACHE_STRING(cached_gl_vendor, shader_gl_vendor);
+    READ_AND_MATCH_CACHE_STRING(cached_gl_version, shader_gl_version);
 
     READ_OR_ERR(&program_binary_format, sizeof(program_binary_format));
     READ_OR_ERR(&state, sizeof(state));
@@ -454,6 +449,7 @@ static void shader_load_from_disk(PGRAPHState *pg, uint64_t hash)
     program_buffer = g_malloc(shader_size);
     READ_OR_ERR(program_buffer, shader_size);
 
+    #undef READ_AND_MATCH_CACHE_STRING
     #undef READ_OR_ERR
 
     fclose(shader_file);
@@ -469,6 +465,7 @@ static void shader_load_from_disk(PGRAPHState *pg, uint64_t hash)
     /* If we happened to regenerate this shader already, then we may as well use the new one */
     if (binding->initialized) {
         qemu_mutex_unlock(&r->shader_cache_lock);
+        g_free(program_buffer);
         return;
     }
 
@@ -555,11 +552,22 @@ void pgraph_gl_init_shaders(PGRAPHState *pg)
     qemu_mutex_init(&r->shader_cache_lock);
     qemu_event_init(&r->shader_cache_writeback_complete, false);
 
+    if (!xemu_version_len) {
+        xemu_version_len = strlen(xemu_version) + 1;
+    }
     if (!shader_gl_vendor) {
         shader_gl_vendor = (const char *) glGetString(GL_VENDOR);
+        if (!shader_gl_vendor) {
+            shader_gl_vendor = "Unknown vendor";
+        }
+        gl_vendor_len = strlen(shader_gl_vendor) + 1;
     }
     if (!shader_gl_version) {
         shader_gl_version = (const char *) glGetString(GL_VERSION);
+        if (!shader_gl_version) {
+            shader_gl_version = "Unknown version";
+        }
+        gl_version_len = strlen(shader_gl_version) + 1;
     }
 
     shader_create_cache_folder();
@@ -617,21 +625,6 @@ static void *shader_write_to_disk(void *arg)
 
     char *shader_bin = shader_get_bin_directory(binding->node.hash);
     char *shader_path = shader_get_binary_path(shader_bin, binding->node.hash);
-
-    static uint64_t gl_vendor_len;
-    if (gl_vendor_len == 0) {
-        gl_vendor_len = (uint64_t) (strlen(shader_gl_vendor) + 1);
-    }
-
-    static uint64_t gl_version_len;
-    if (gl_version_len == 0) {
-        gl_version_len = (uint64_t) (strlen(shader_gl_version) + 1);
-    }
-
-    static uint64_t xemu_version_len = 0;
-    if (xemu_version_len == 0) {
-        xemu_version_len = (uint64_t) (strlen(xemu_version) + 1);
-    }
 
     qemu_mkdir(shader_bin);
     g_free(shader_bin);
