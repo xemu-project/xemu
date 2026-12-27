@@ -181,6 +181,10 @@ while (( $# )); do
         gettext_mode=disabled
         shift
         ;;
+    '-Dgettext=enabled'|'-Dgettext=disabled'|'-Dgettext=auto')
+        gettext_mode="${1#*=}"
+        shift
+        ;;
     '-j'*)
         job_count="${1:2}"
         shift
