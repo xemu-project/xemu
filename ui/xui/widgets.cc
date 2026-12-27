@@ -72,7 +72,7 @@ float GetWidgetTitleDescriptionHeight(const char *title,
 }
 
 void WidgetTitleDescription(const char *title, const char *description,
-                            ImVec2 pos)
+                            ImVec2 pos, bool translate_description)
 {
     ImDrawList *draw_list = ImGui::GetWindowDrawList();
     ImGuiStyle &style = ImGui::GetStyle();
@@ -90,7 +90,9 @@ void WidgetTitleDescription(const char *title, const char *description,
         text_pos.y += title_height + style.ItemInnerSpacing.y;
 
         ImGui::PushFont(g_font_mgr.m_default_font);
-        draw_list->AddText(text_pos, ImGui::GetColorU32(ImVec4(0.94f, 0.94f, 0.94f, 0.70f)), _(description));
+        draw_list->AddText(text_pos,
+                           ImGui::GetColorU32(ImVec4(0.94f, 0.94f, 0.94f, 0.70f)),
+                           translate_description ? _(description) : description);
         ImGui::PopFont();
     }
 }
@@ -325,7 +327,7 @@ void FilePicker(const char *str_id, const char *current_path,
     ImGui::PopID();
     ImGui::PopStyleVar();
 
-    WidgetTitleDescription(str_id, desc, p);
+    WidgetTitleDescription(str_id, desc, p, false);
 
     const ImVec2 p0 = ImGui::GetItemRectMin();
     const ImVec2 p1 = ImGui::GetItemRectMax();
@@ -493,23 +495,8 @@ bool ChevronCombo(const char* label, int* current_item, const char* items_separa
 
 void Hyperlink(const char *text, const char *url)
 {
-    ImColor col;
-    ImGui::Text("%s", text);
-    if (ImGui::IsItemHovered()) {
-        col = IM_COL32_WHITE;
-        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-    } else {
-        col = ImColor(127, 127, 127, 255);
-    }
-
-    ImVec2 max = ImGui::GetItemRectMax();
-    ImVec2 min = ImGui::GetItemRectMin();
-    min.x -= 1 * g_viewport_mgr.m_scale;
-    min.y = max.y;
-    max.x -= 1 * g_viewport_mgr.m_scale;
-    ImGui::GetWindowDrawList()->AddLine(min, max, col, 1.0 * g_viewport_mgr.m_scale);
-
-    if (ImGui::IsItemClicked()) {
+    // A button participates in keyboard and gamepad navigation.
+    if (ImGui::SmallButton(text)) {
         SDL_OpenURL(url);
     }
 }

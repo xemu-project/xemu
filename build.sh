@@ -22,29 +22,20 @@ gettext_tools_available() {
 
 install_translation_catalogs() {
     local destination="$1"
-    local locale_dir
-    test -r build/config-host.h || return 0
-    locale_dir=$(sed -n 's/^#define CONFIG_QEMU_LOCALEDIR "\(.*\)"$/\1/p' build/config-host.h)
-    test -n "${locale_dir}"
-    case "${platform}" in
-        CYGWIN*|MINGW*|MSYS*|win64-cross) locale_dir="${locale_dir#?:}" ;;
-    esac
+    [[ "${gettext_mode}" == enabled && -d build/po ]] || return 0
     find build/po -path '*/LC_MESSAGES/xemu.mo' -type f -print -quit | grep -q . || return 0
 
     while IFS= read -r catalog; do
         local language
         language=$(basename "$(dirname "$(dirname "${catalog}")")")
-        local target="${destination}/qemu-bundle${locale_dir}/${language}/LC_MESSAGES/xemu.mo"
+        local target="${destination}/locale/${language}/LC_MESSAGES/xemu.mo"
         mkdir -p "$(dirname "${target}")"
         install -m 0644 "${catalog}" "${target}"
     done < <(find build/po -path '*/LC_MESSAGES/xemu.mo' -type f)
 }
 
 build_translation_catalogs() {
-    if [[ "${gettext_mode}" == disabled ]]; then
-        return 0
-    fi
-    if [[ "${gettext_mode}" == auto ]] && ! gettext_tools_available; then
+    if [[ "${gettext_mode}" != enabled ]]; then
         return 0
     fi
     "${MAKE_CMD}" -C build xemu-gmo
@@ -107,7 +98,7 @@ package_macos() {
     iconutil --convert icns --output dist/xemu.app/Contents/Resources/xemu.icns xemu.iconset
 
     cp Info.plist dist/xemu.app/Contents/
-    install_translation_catalogs dist/xemu.app/Contents/MacOS
+    install_translation_catalogs dist/xemu.app/Contents/Resources
 
     if [[ -e "${project_source_dir}/XEMU_VERSION" ]]; then
       xemu_version="$(cat ${project_source_dir}/XEMU_VERSION | cut -f1 -d-)"
@@ -177,6 +168,14 @@ job_count="${job_count:-${default_job_count}}"
 debug=""
 opts=""
 platform="$(uname -s)"
+
+# Gettext flags may also occur among options forwarded to configure.
+for arg in "$@"; do
+    case "${arg}" in
+        --enable-gettext) gettext_mode=enabled ;;
+        --disable-gettext) gettext_mode=disabled ;;
+    esac
+done
 
 while [ ! -z "${1}" ]
 do
@@ -317,7 +316,11 @@ case "${gettext_mode}" in
     disabled) opts="$opts --disable-gettext" ;;
     auto)
         if gettext_tools_available; then
+            gettext_mode=enabled
             opts="$opts --enable-gettext"
+        else
+            gettext_mode=disabled
+            opts="$opts --disable-gettext"
         fi
         ;;
 esac

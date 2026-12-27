@@ -76,6 +76,7 @@ override_dh_auto_install:
 	install -DT debian/qemu.deb.copyright debian/xemu/usr/share/doc/xemu/qemu.deb.copyright
 	install -DTm 0755 dist/xemu debian/xemu/usr/bin/xemu
 	for mo in build/po/*/LC_MESSAGES/xemu.mo; do \
+		[ -f "$$mo" ] || continue; \
 		language=$$(basename $$(dirname $$(dirname $$mo))); \
 		install -Dm 0644 $$mo debian/xemu/usr/share/locale/$$language/LC_MESSAGES/xemu.mo; \
 	done

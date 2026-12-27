@@ -26,7 +26,7 @@ void SectionTitle(const char *title);
 float GetWidgetTitleDescriptionHeight(const char *title,
                                       const char *description);
 void WidgetTitleDescription(const char *title, const char *description,
-                            ImVec2 pos);
+                            ImVec2 pos, bool translate_description = true);
 void WidgetTitleDescriptionItem(const char *str_id,
                                 const char *description = nullptr);
 float GetSliderRadius(ImVec2 size);

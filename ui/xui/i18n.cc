@@ -185,17 +185,14 @@ void xemu_i18n_select_catalog(void)
     const std::vector<std::string> languages = PreferredLanguages();
     const std::vector<XemuCatalog> &catalogs = xemu_catalogs();
 
-    for (const std::string &language : languages) {
-        for (const XemuCatalog &catalog : catalogs) {
-            if (catalog.language == language) {
-                xemu_active_catalog = &catalog;
-                return;
-            }
-        }
-    }
+    xemu_active_catalog = nullptr;
     for (const std::string &language : languages) {
         std::string fallback = language;
         while (!fallback.empty()) {
+            // English uses the source strings, without a catalog.
+            if (fallback == "en") {
+                return;
+            }
             for (const XemuCatalog &catalog : catalogs) {
                 if (catalog.language == fallback) {
                     xemu_active_catalog = &catalog;

@@ -135,11 +135,24 @@ static void xemu_i18n_init(void)
     setlocale(LC_ALL, "");
     setlocale(LC_NUMERIC, "C");
     char *dir = get_relocated_path(CONFIG_QEMU_LOCALEDIR);
-    bindtextdomain(GETTEXT_PACKAGE, dir);
+#if !defined(_WIN32)
+    // Portable packages keep catalogs next to the executable. Do not create
+    // qemu-bundle, which also changes QEMU's firmware lookup paths.
+    const char *base_path = SDL_GetBasePath();
+    char *portable_dir = base_path ? g_build_filename(base_path, "locale", nullptr) : nullptr;
+    const char *catalog_dir = portable_dir && g_file_test(portable_dir, G_FILE_TEST_IS_DIR)
+        ? portable_dir : dir;
+#else
+    const char *catalog_dir = dir;
+#endif
+    bindtextdomain(GETTEXT_PACKAGE, catalog_dir);
     bind_textdomain_codeset(GETTEXT_PACKAGE, "UTF-8");
     textdomain(GETTEXT_PACKAGE);
 #if defined(_WIN32)
     xemu_i18n_select_catalog();
+#endif
+#if !defined(_WIN32)
+    g_free(portable_dir);
 #endif
     g_free(dir);
 }
