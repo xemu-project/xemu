@@ -23,7 +23,7 @@ gettext_tools_available() {
 install_translation_catalogs() {
     local destination="$1"
     [[ "${gettext_mode}" == enabled && -d build/po ]] || return 0
-    find build/po -path '*/LC_MESSAGES/xemu.mo' -type f -print -quit | grep -q . || return 0
+    find build/po -path '*/LC_MESSAGES/xemu*.mo' -type f -print -quit | grep -q . || return 0
 
     while IFS= read -r catalog; do
         local language
@@ -31,7 +31,7 @@ install_translation_catalogs() {
         local target="${destination}/locale/${language}/LC_MESSAGES/xemu.mo"
         mkdir -p "$(dirname "${target}")"
         install -m 0644 "${catalog}" "${target}"
-    done < <(find build/po -path '*/LC_MESSAGES/xemu.mo' -type f)
+    done < <(find build/po -path '*/LC_MESSAGES/xemu*.mo' -type f)
 }
 
 build_translation_catalogs() {
@@ -169,16 +169,9 @@ debug=""
 opts=""
 platform="$(uname -s)"
 
-# Gettext flags may also occur among options forwarded to configure.
-for arg in "$@"; do
-    case "${arg}" in
-        --enable-gettext) gettext_mode=enabled ;;
-        --disable-gettext) gettext_mode=disabled ;;
-    esac
-done
-
-while [ ! -z "${1}" ]
-do
+# Consume build.sh options wherever they occur and preserve configure arguments.
+configure_args=()
+while (( $# )); do
     case "${1}" in
     '--enable-gettext')
         gettext_mode=enabled
@@ -196,16 +189,21 @@ do
         debug="y"
         shift
         ;;
-    '-p'*)
-        platform="${2}"
-        shift 2
-        ;;
-    '-a'*)
-        target_arch="${2}"
+    '-p'|'-a')
+        if (( $# < 2 )); then
+            echo "Missing value for ${1}" >&2
+            exit 1
+        fi
+        if [[ "${1}" == '-p' ]]; then
+            platform="${2}"
+        else
+            target_arch="${2}"
+        fi
         shift 2
         ;;
     *)
-        break
+        configure_args+=("${1}")
+        shift
         ;;
     esac
 done
@@ -335,7 +333,7 @@ set -x # Print commands from now on
     --extra-ldflags="${sys_ldflags}" \
     --target-list=i386-softmmu \
     ${opts} \
-    "$@"
+    "${configure_args[@]}"
 
 time "${MAKE_CMD}" -j"${job_count}" ${target} 2>&1 | tee build.log
 build_translation_catalogs
