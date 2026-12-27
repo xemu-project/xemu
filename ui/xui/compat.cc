@@ -60,11 +60,14 @@ void CompatibilityReporter::Draw()
     };
 
     const char *playability_descriptions[] = {
-        "This title crashes very soon after launching, or displays nothing at all.",
-        "This title displays an intro sequence, but fails to make it to gameplay.",
-        "This title starts, but may crash or have significant issues.",
-        "This title is playable, but may have minor issues.",
-        "This title is playable from start to finish with no noticable issues."
+        N_("This title crashes very soon after launching, or displays nothing at all."),
+        N_("This title displays an intro sequence, but fails to make it to gameplay."),
+        N_("This title starts, but may crash or have significant issues."),
+        N_("This title is playable, but may have minor issues."),
+        N_("This title is playable from start to finish with no noticeable issues.")
+    };
+    static const char *const playability_labels[] = {
+        N_("Broken"), N_("Intro/Menus"), N_("Starts"), N_("Playable"), N_("Perfect")
     };
 
     ImGui::SetNextWindowContentSize(ImVec2(550.0f*g_viewport_mgr.m_scale, 0.0f));
@@ -97,21 +100,21 @@ void CompatibilityReporter::Draw()
     }
 
     if (!is_xbe_identified) {
-        ImGui::TextWrapped(
+        ImGui::TextWrapped("%s", _(
             "An XBE could not be identified. Please launch an official "
-            "Xbox title to submit a compatibility report.");
+            "Xbox title to submit a compatibility report."));
         ImGui::End();
         return;
     }
 
-    ImGui::TextWrapped(
+    ImGui::TextWrapped("%s", _(
         "If you would like to help improve xemu by submitting a compatibility report for this "
         "title, please select an appropriate playability level, enter a "
         "brief description, then click 'Send'."
         "\n\n"
         "Note: By submitting a report, you acknowledge and consent to "
         "collection, archival, and publication of information as outlined "
-        "in 'Privacy Disclosure' below.");
+        "in 'Privacy Disclosure' below."));
 
     ImGui::Dummy(ImVec2(0.0f, ImGui::GetStyle().WindowPadding.y));
     ImGui::Separator();
@@ -122,7 +125,7 @@ void CompatibilityReporter::Draw()
 
     ImGui::Text("%s", _("User Token"));
     ImGui::SameLine();
-    HelpMarker("This is a unique access token used to authorize submission of the report. To request a token, click 'Get Token'.");
+    HelpMarker(_("This is a unique access token used to authorize submission of the report. To request a token, click 'Get Token'."));
     ImGui::NextColumn();
     float item_width = ImGui::GetColumnWidth()*0.75-20*g_viewport_mgr.m_scale;
     ImGui::SetNextItemWidth(item_width);
@@ -142,13 +145,12 @@ void CompatibilityReporter::Draw()
     ImGui::Text("%s", _("Playability"));
     ImGui::NextColumn();
     ImGui::SetNextItemWidth(item_width);
-    if (ImGui::Combo("###PlayabilityRating", &playability,
-        "Broken\0" "Intro/Menus\0" "Starts\0" "Playable\0" "Perfect\0")) {
+    if (TranslatedCombo("###PlayabilityRating", &playability, playability_labels)) {
         report.compat_rating = playability_names[playability];
         dirty = true;
     }
     ImGui::SameLine();
-    HelpMarker(playability_descriptions[playability]);
+    HelpMarker(_(playability_descriptions[playability]));
     ImGui::NextColumn();
 
     ImGui::Columns(1);
@@ -159,7 +161,7 @@ void CompatibilityReporter::Draw()
         dirty = true;
     }
 
-    if (ImGui::TreeNode("Report Details")) {
+    if (ImGui::TreeNode(_("Report Details"))) {
         ImGui::PushFont(g_font_mgr.m_fixed_width_font);
         if (dirty) {
             serialized_report = report.GetSerializedReport();
@@ -170,8 +172,8 @@ void CompatibilityReporter::Draw()
         ImGui::TreePop();
     }
 
-    if (ImGui::TreeNode("Privacy Disclosure (Please read before submission!)")) {
-        ImGui::TextWrapped(
+    if (ImGui::TreeNode(_("Privacy Disclosure (Please read before submission!)"))) {
+        ImGui::TextWrapped("%s", _(
             "By volunteering to submit a compatibility report, basic information about your "
             "computer is collected, including: your operating system version, CPU model, "
             "graphics card/driver information, and details about the title which are "
@@ -185,7 +187,7 @@ void CompatibilityReporter::Draw()
             "This information will be archived and used to analyze, resolve problems with, "
             "and improve the application. This information may be made publicly visible, "
             "for example: to anyone who wishes to see the playability status of a title, as "
-            "indicated by your report.");
+            "indicated by your report."));
         ImGui::TreePop();
     }
 

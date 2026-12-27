@@ -20,6 +20,7 @@
 #include <functional>
 #include <SDL3/SDL_dialog.h>
 #include "common.hh"
+#include "i18n.hh"
 
 void Separator();
 void SectionTitle(const char *title);
@@ -58,6 +59,18 @@ bool ChevronCombo(const char *label, int *current_item,
                         const_cast<const char **>(items), N, description);
 }
 bool ChevronCombo(const char* label, int* current_item, const char* items_separated_by_zeros, const char *description = NULL);
+// Translate displayed choices while keeping their indices unchanged.
+template <size_t N>
+bool TranslatedCombo(const char *label, int *current,
+                     const char *const (&items)[N])
+{
+    const char *translated[N];
+    for (size_t i = 0; i < N; ++i) {
+        translated[i] = _(items[i]);
+    }
+    return ImGui::Combo(label, current, translated, N);
+}
+
 void Hyperlink(const char *text, const char *url);
 void HelpMarker(const char* desc);
 void Logo();

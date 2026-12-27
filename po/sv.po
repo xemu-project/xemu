@@ -807,3 +807,178 @@ msgstr "*Okänt alternativ*"
 
 #~ msgid "for more information"
 #~ msgstr "för mer information"
+
+#: ui/xui/compat.cc:63
+msgid ""
+"This title crashes very soon after launching, or displays nothing at all."
+msgstr "Den här titeln kraschar strax efter start eller visar ingenting alls."
+
+#: ui/xui/compat.cc:64
+msgid ""
+"This title displays an intro sequence, but fails to make it to gameplay."
+msgstr "Den här titeln visar en inledning men når inte själva spelet."
+
+#: ui/xui/compat.cc:65
+msgid "This title starts, but may crash or have significant issues."
+msgstr "Den här titeln startar men kan krascha eller ha allvarliga problem."
+
+#: ui/xui/compat.cc:66
+msgid "This title is playable, but may have minor issues."
+msgstr "Den här titeln går att spela men kan ha mindre problem."
+
+#: ui/xui/compat.cc:67
+msgid "This title is playable from start to finish with no noticeable issues."
+msgstr ""
+"Den här titeln går att spela från början till slut utan märkbara problem."
+
+#: ui/xui/compat.cc:70
+msgid "Broken"
+msgstr "Fungerar inte"
+
+#: ui/xui/compat.cc:70
+msgid "Intro/Menus"
+msgstr "Intro/menyer"
+
+#: ui/xui/compat.cc:70
+msgid "Starts"
+msgstr "Startar"
+
+#: ui/xui/compat.cc:70
+msgid "Playable"
+msgstr "Spelbar"
+
+#: ui/xui/compat.cc:70
+msgid "Perfect"
+msgstr "Utmärkt"
+
+#: ui/xui/compat.cc:104
+msgid ""
+"An XBE could not be identified. Please launch an official Xbox title to "
+"submit a compatibility report."
+msgstr ""
+"Ingen XBE kunde identifieras. Starta en officiell Xbox-titel för att skicka "
+"en kompatibilitetsrapport."
+
+#: ui/xui/compat.cc:111
+msgid ""
+"If you would like to help improve xemu by submitting a compatibility report for this title, please select an appropriate playability level, enter a brief description, then click 'Send'.\n"
+"\n"
+"Note: By submitting a report, you acknowledge and consent to collection, archival, and publication of information as outlined in 'Privacy Disclosure' below."
+msgstr ""
+"Om du vill hjälpa till att förbättra xemu genom att skicka en kompatibilitetsrapport för den här titeln väljer du en lämplig spelbarhetsnivå, skriver en kort beskrivning och klickar på ”Skicka”.\n"
+"\n"
+"Observera att du genom att skicka en rapport godkänner att information samlas in, arkiveras och publiceras enligt ”Integritetsinformation” nedan."
+
+#: ui/xui/compat.cc:128
+msgid ""
+"This is a unique access token used to authorize submission of the report. To"
+" request a token, click 'Get Token'."
+msgstr ""
+"Det här är en unik åtkomsttoken som ger behörighet att skicka rapporten. "
+"Klicka på ”Hämta token” för att begära en token."
+
+#: ui/xui/compat.cc:164
+msgid "Report Details"
+msgstr "Rapportdetaljer"
+
+#: ui/xui/compat.cc:175
+msgid "Privacy Disclosure (Please read before submission!)"
+msgstr "Integritetsinformation (läs före inskickning!)"
+
+#: ui/xui/compat.cc:177
+msgid ""
+"By volunteering to submit a compatibility report, basic information about your computer is collected, including: your operating system version, CPU model, graphics card/driver information, and details about the title which are extracted from the executable in memory. The contents of this report can be seen before submission by expanding 'Report Details'.\n"
+"\n"
+"Like many websites, upon submission, the public IP address of your computer is also recorded with your report. If provided, the identity associated with your token is also recorded.\n"
+"\n"
+"This information will be archived and used to analyze, resolve problems with, and improve the application. This information may be made publicly visible, for example: to anyone who wishes to see the playability status of a title, as indicated by your report."
+msgstr ""
+"När du frivilligt skickar en kompatibilitetsrapport samlas grundläggande information om din dator in, däribland operativsystemets version, processormodell, information om grafikkort och drivrutin samt uppgifter om titeln som hämtas från den körbara filen i minnet. Du kan se rapportens innehåll före inskickning genom att öppna ”Rapportdetaljer”.\n"
+"\n"
+"Precis som på många webbplatser registreras även datorns offentliga IP-adress tillsammans med rapporten när den skickas. Om du har angett en token registreras även identiteten som är kopplad till den.\n"
+"\n"
+"Informationen arkiveras och används för att analysera och lösa problem samt förbättra programmet. Informationen kan göras offentlig, exempelvis för alla som vill se den spelbarhetsstatus för en titel som anges i din rapport."
+
+#: ui/xui/menubar.cc:100
+msgid "Snapshot"
+msgstr "Ögonblicksbild"
+
+#: ui/xui/menubar.cc:101
+msgid "Create Snapshot"
+msgstr "Skapa ögonblicksbild"
+
+#: ui/xui/menubar.cc:103
+msgid "Created new snapshot"
+msgstr "Ny ögonblicksbild skapad"
+
+#: ui/xui/menubar.cc:117
+#, c-format
+msgid "Load '%s'"
+msgstr "Läs in ”%s”"
+
+#: ui/xui/menubar.cc:118
+#, c-format
+msgid "Save '%s'"
+msgstr "Spara ”%s”"
+
+#: ui/xui/menubar.cc:120
+#, c-format
+msgid "Load F%d (Unbound)"
+msgstr "Läs in F%d (ej bunden)"
+
+#: ui/xui/menubar.cc:121
+#, c-format
+msgid "Save F%d (Unbound)"
+msgstr "Spara F%d (ej bunden)"
+
+#: ui/xui/menubar.cc:149
+msgid "Settings..."
+msgstr "Inställningar ..."
+
+#: ui/xui/menubar.cc:153
+msgid "Reset"
+msgstr "Återställ"
+
+#: ui/xui/menubar.cc:169
+msgid "UI Scale"
+msgstr "Gränssnittsskala"
+
+#: ui/xui/menubar.cc:179
+msgid "Null"
+msgstr "Ingen"
+
+#: ui/xui/menubar.cc:187
+msgid "Int. Resolution Scale"
+msgstr "Intern upplösningsskala"
+
+#: ui/xui/menubar.cc:204
+msgid "Controls how the rendered content should be scaled into the window"
+msgstr "Styr hur det renderade innehållet skalas till fönstret"
+
+#: ui/xui/menubar.cc:206
+msgid "Linear"
+msgstr "Linjär"
+
+#: ui/xui/menubar.cc:206
+msgid "Nearest"
+msgstr "Närmaste"
+
+#: ui/xui/menubar.cc:207
+msgid "Filter Method"
+msgstr "Filtreringsmetod"
+
+#: ui/xui/menubar.cc:222
+msgid "Video"
+msgstr "Video"
+
+#: ui/xui/menubar.cc:225
+msgid "RenderDoc: Capture"
+msgstr "RenderDoc: Fånga bild"
+
+#: ui/xui/menubar.cc:237
+msgid "Report Compatibility..."
+msgstr "Rapportera kompatibilitet ..."
+
+#: ui/xui/menubar.cc:242
+msgid "Check for Updates..."
+msgstr "Sök efter uppdateringar ..."
