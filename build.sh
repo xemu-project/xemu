@@ -14,6 +14,41 @@ fi
 project_source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 
 target_arch=$(uname -m)
+gettext_mode=auto
+
+gettext_tools_available() {
+    command -v xgettext >/dev/null && command -v msgfmt >/dev/null
+}
+
+install_translation_catalogs() {
+    local destination="$1"
+    local locale_dir
+    test -r build/config-host.h || return 0
+    locale_dir=$(sed -n 's/^#define CONFIG_QEMU_LOCALEDIR "\(.*\)"$/\1/p' build/config-host.h)
+    test -n "${locale_dir}"
+    case "${platform}" in
+        CYGWIN*|MINGW*|MSYS*|win64-cross) locale_dir="${locale_dir#?:}" ;;
+    esac
+    find build/po -path '*/LC_MESSAGES/xemu.mo' -type f -print -quit | grep -q . || return 0
+
+    while IFS= read -r catalog; do
+        local language
+        language=$(basename "$(dirname "$(dirname "${catalog}")")")
+        local target="${destination}/qemu-bundle${locale_dir}/${language}/LC_MESSAGES/xemu.mo"
+        mkdir -p "$(dirname "${target}")"
+        install -m 0644 "${catalog}" "${target}"
+    done < <(find build/po -path '*/LC_MESSAGES/xemu.mo' -type f)
+}
+
+build_translation_catalogs() {
+    if [[ "${gettext_mode}" == disabled ]]; then
+        return 0
+    fi
+    if [[ "${gettext_mode}" == auto ]] && ! gettext_tools_available; then
+        return 0
+    fi
+    "${MAKE_CMD}" -C build xemu-gmo
+}
 
 package_windows() {
     rm -rf dist
@@ -72,6 +107,7 @@ package_macos() {
     iconutil --convert icns --output dist/xemu.app/Contents/Resources/xemu.icns xemu.iconset
 
     cp Info.plist dist/xemu.app/Contents/
+    install_translation_catalogs dist/xemu.app/Contents/MacOS
 
     if [[ -e "${project_source_dir}/XEMU_VERSION" ]]; then
       xemu_version="$(cat ${project_source_dir}/XEMU_VERSION | cut -f1 -d-)"
@@ -90,6 +126,7 @@ package_linux() {
     rm -rf dist
     mkdir -p dist
     cp build/qemu-system-i386 dist/xemu
+    install_translation_catalogs dist
     if test -e "${project_source_dir}/XEMU_LICENSE"; then
       cp "${project_source_dir}/XEMU_LICENSE" dist/LICENSE.txt
     else
@@ -144,6 +181,14 @@ platform="$(uname -s)"
 while [ ! -z "${1}" ]
 do
     case "${1}" in
+    '--enable-gettext')
+        gettext_mode=enabled
+        shift
+        ;;
+    '--disable-gettext')
+        gettext_mode=disabled
+        shift
+        ;;
     '-j'*)
         job_count="${1:2}"
         shift
@@ -267,6 +312,16 @@ case "$platform" in # Adjust compilation options based on platform
         ;;
 esac
 
+case "${gettext_mode}" in
+    enabled) opts="$opts --enable-gettext" ;;
+    disabled) opts="$opts --disable-gettext" ;;
+    auto)
+        if gettext_tools_available; then
+            opts="$opts --enable-gettext"
+        fi
+        ;;
+esac
+
 # find absolute path (and resolve symlinks) to build out of tree
 configure="${project_source_dir}/configure"
 
@@ -280,5 +335,6 @@ set -x # Print commands from now on
     "$@"
 
 time "${MAKE_CMD}" -j"${job_count}" ${target} 2>&1 | tee build.log
+build_translation_catalogs
 
 "${postbuild}" # call post build functions
