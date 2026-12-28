@@ -899,15 +899,79 @@ static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                
                           gen_helper_##lname##_xmm,                                \
                           gen_helper_##lname##_ymm);                               \
 }
-BINARY_INT_MMX(PUNPCKLBW,  punpcklbw)
-BINARY_INT_MMX(PUNPCKLWD,  punpcklwd)
-BINARY_INT_MMX(PUNPCKLDQ,  punpckldq)
 BINARY_INT_MMX(PACKSSWB,   packsswb)
 BINARY_INT_MMX(PACKUSWB,   packuswb)
-BINARY_INT_MMX(PUNPCKHBW,  punpckhbw)
-BINARY_INT_MMX(PUNPCKHWD,  punpckhwd)
-BINARY_INT_MMX(PUNPCKHDQ,  punpckhdq)
 BINARY_INT_MMX(PACKSSDW,   packssdw)
+
+/*
+ * Move the four bytes or two words of the low (or high) half of s to the
+ * even elements of d, and clear the odd ones.
+ */
+static void gen_mmx_spread(TCGv_i64 d, TCGv_i64 s, MemOp ot, bool high)
+{
+    TCGv_i64 t = tcg_temp_new_i64();
+
+    if (high) {
+        tcg_gen_shri_i64(d, s, 32);
+    } else {
+        tcg_gen_ext32u_i64(d, s);
+    }
+    tcg_gen_shli_i64(t, d, 16);
+    tcg_gen_or_i64(d, d, t);
+    tcg_gen_andi_i64(d, d, 0x0000ffff0000ffffull);
+    if (ot == MO_8) {
+        tcg_gen_shli_i64(t, d, 8);
+        tcg_gen_or_i64(d, d, t);
+        tcg_gen_andi_i64(d, d, 0x00ff00ff00ff00ffull);
+    }
+}
+
+/*
+ * PUNPCK{L,H}{BW,WD,DQ} on MMX registers: interleave the elements of the
+ * low (or high) halves of the two operands, the first operand's first.
+ */
+static void gen_mmx_unpck(DisasContext *s, X86DecodedInsn *decode, MemOp ot,
+                          bool high)
+{
+    TCGv_i64 a = tcg_temp_new_i64();
+    TCGv_i64 b = tcg_temp_new_i64();
+
+    tcg_gen_ld_i64(a, tcg_env, vector_elem_offset(&decode->op[1], MO_64, 0));
+    tcg_gen_ld_i64(b, tcg_env, vector_elem_offset(&decode->op[2], MO_64, 0));
+    if (ot == MO_32) {
+        if (high) {
+            tcg_gen_shri_i64(a, a, 32);
+            tcg_gen_deposit_i64(a, b, a, 0, 32);
+        } else {
+            tcg_gen_deposit_i64(a, a, b, 32, 32);
+        }
+    } else {
+        gen_mmx_spread(a, a, ot, high);
+        gen_mmx_spread(b, b, ot, high);
+        tcg_gen_shli_i64(b, b, 8 << ot);
+        tcg_gen_or_i64(a, a, b);
+    }
+    tcg_gen_st_i64(a, tcg_env, vector_elem_offset(&decode->op[0], MO_64, 0));
+}
+
+#define UNPCK_MMX(uname, lname, ot, high)                                     \
+static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)              \
+{                                                                             \
+    if (s->prefix & (PREFIX_DATA | PREFIX_VEX)) {                             \
+        gen_binary_int_sse(s, decode,                                         \
+                           gen_helper_##lname##_mmx,                          \
+                           gen_helper_##lname##_xmm,                          \
+                           gen_helper_##lname##_ymm);                         \
+    } else {                                                                  \
+        gen_mmx_unpck(s, decode, ot, high);                                   \
+    }                                                                         \
+}
+UNPCK_MMX(PUNPCKLBW,  punpcklbw, MO_8,  false)
+UNPCK_MMX(PUNPCKLWD,  punpcklwd, MO_16, false)
+UNPCK_MMX(PUNPCKLDQ,  punpckldq, MO_32, false)
+UNPCK_MMX(PUNPCKHBW,  punpckhbw, MO_8,  true)
+UNPCK_MMX(PUNPCKHWD,  punpckhwd, MO_16, true)
+UNPCK_MMX(PUNPCKHDQ,  punpckhdq, MO_32, true)
 
 BINARY_INT_MMX(PAVGB,   pavgb)
 BINARY_INT_MMX(PAVGW,   pavgw)
@@ -2002,6 +2066,7 @@ static void gen_DIV(DisasContext *s, X86DecodedInsn *decode)
 
 static void gen_EMMS(DisasContext *s, X86DecodedInsn *decode)
 {
+    s->mmx_state_set = false;
     gen_helper_emms(tcg_env);
 }
 
@@ -2028,6 +2093,7 @@ static void gen_FXRSTOR(DisasContext *s, X86DecodedInsn *decode)
     if ((s->flags & HF_EM_MASK) || (s->flags & HF_TS_MASK)) {
         gen_NM_exception(s);
     } else {
+        s->mmx_state_set = false;
         gen_helper_fxrstor(tcg_env, s->A0);
     }
 }
@@ -3091,8 +3157,19 @@ static void gen_POPF(DisasContext *s, X86DecodedInsn *decode)
 
 static void gen_PSHUFW(DisasContext *s, X86DecodedInsn *decode)
 {
-    TCGv_i32 imm = tcg_constant8u_i32(decode->immediate);
-    gen_helper_pshufw_mmx(OP_PTR0, OP_PTR1, imm);
+    uint8_t order = decode->immediate;
+    TCGv_i64 src = tcg_temp_new_i64();
+    TCGv_i64 dst = tcg_temp_new_i64();
+    TCGv_i64 t = tcg_temp_new_i64();
+    int i;
+
+    tcg_gen_ld_i64(src, tcg_env, vector_elem_offset(&decode->op[1], MO_64, 0));
+    tcg_gen_extract_i64(dst, src, 16 * (order & 3), 16);
+    for (i = 1; i < 4; i++) {
+        tcg_gen_extract_i64(t, src, 16 * ((order >> (2 * i)) & 3), 16);
+        tcg_gen_deposit_i64(dst, dst, t, 16 * i, 16);
+    }
+    tcg_gen_st_i64(dst, tcg_env, vector_elem_offset(&decode->op[0], MO_64, 0));
 }
 
 static void gen_PSRLW_i(DisasContext *s, X86DecodedInsn *decode)
@@ -4659,6 +4736,25 @@ static void gen_VSHUF(DisasContext *s, X86DecodedInsn *decode)
 {
     TCGv_i32 imm = tcg_constant_i32(decode->immediate);
     SSEFunc_0_pppi ps, pd, fn;
+
+    if (!(s->prefix & (PREFIX_DATA | PREFIX_VEX))) {
+        /* SHUFPS: two elements of the first source, then two of the second */
+        TCGv_i32 t[4];
+        int i;
+
+        for (i = 0; i < 4; i++) {
+            t[i] = tcg_temp_new_i32();
+            tcg_gen_ld_i32(t[i], tcg_env,
+                           vector_elem_offset(&decode->op[1 + i / 2], MO_32,
+                                              (decode->immediate >> (2 * i))
+                                              & 3));
+        }
+        for (i = 0; i < 4; i++) {
+            tcg_gen_st_i32(t[i], tcg_env,
+                           vector_elem_offset(&decode->op[0], MO_32, i));
+        }
+        return;
+    }
     ps = s->vex_l ? gen_helper_shufps_ymm : gen_helper_shufps_xmm;
     pd = s->vex_l ? gen_helper_shufpd_ymm : gen_helper_shufpd_xmm;
     fn = s->prefix & PREFIX_DATA ? pd : ps;
@@ -4797,6 +4893,7 @@ static void gen_XRSTOR(DisasContext *s, X86DecodedInsn *decode)
     TCGv_i64 features = tcg_temp_new_i64();
 
     tcg_gen_concat_tl_i64(features, cpu_regs[R_EAX], cpu_regs[R_EDX]);
+    s->mmx_state_set = false;
     gen_helper_xrstor(tcg_env, s->A0, features);
     if (s->cpuid_7_0_ebx_features & CPUID_7_0_EBX_MPX) {
         /*
