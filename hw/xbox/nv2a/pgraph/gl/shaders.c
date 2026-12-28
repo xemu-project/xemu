@@ -30,27 +30,12 @@
 #include "debug.h"
 #include "renderer.h"
 
-static GLenum get_gl_primitive_mode(enum ShaderPolygonMode polygon_mode, enum ShaderPrimitiveMode primitive_mode)
+static GLenum get_gl_primitive_mode(enum ShaderPrimitiveMode primitive_mode)
 {
     switch (primitive_mode) {
     case PRIM_TYPE_POINTS: return GL_POINTS;
     case PRIM_TYPE_LINES: return GL_LINES;
-    case PRIM_TYPE_LINE_LOOP: return GL_LINE_LOOP;
-    case PRIM_TYPE_LINE_STRIP: return GL_LINE_STRIP;
     case PRIM_TYPE_TRIANGLES: return GL_TRIANGLES;
-    case PRIM_TYPE_TRIANGLE_STRIP: return GL_TRIANGLE_STRIP;
-    case PRIM_TYPE_TRIANGLE_FAN: return GL_TRIANGLE_FAN;
-    case PRIM_TYPE_QUADS: return GL_LINES_ADJACENCY;
-    case PRIM_TYPE_QUAD_STRIP: return GL_LINE_STRIP_ADJACENCY;
-    case PRIM_TYPE_POLYGON:
-        if (polygon_mode == POLY_MODE_LINE) {
-            return GL_LINE_LOOP;
-        } else if (polygon_mode == POLY_MODE_FILL) {
-            return GL_TRIANGLE_FAN;
-        }
-
-        assert(!"PRIM_TYPE_POLYGON with invalid polygon_mode");
-        return 0;
     default:
         assert(!"Invalid primitive_mode");
         return 0;
@@ -103,11 +88,19 @@ static void set_texture_sampler_uniforms(ShaderBinding *binding)
             glUniform1i(texSampLoc, i);
         }
     }
+
+    glUniform1i(glGetUniformLocation(binding->gl_program, "vertexData"),
+                PGRAPH_GL_VERTEX_DATA_TEXTURE_UNIT);
+    glUniform1i(glGetUniformLocation(binding->gl_program, "primData"),
+                PGRAPH_GL_PRIM_DATA_TEXTURE_UNIT);
 }
 
 static void update_shader_uniform_locs(ShaderBinding *binding)
 {
     char tmp[64];
+
+    binding->draw_params_loc =
+        glGetUniformLocation(binding->gl_program, "drawParams");
 
     for (int i = 0; i < ARRAY_SIZE(binding->uniform_locs.vsh); i++) {
         const char *name = VshUniformInfo[i].name;
@@ -143,11 +136,6 @@ static void shader_module_cache_entry_init(Lru *lru, LruNode *node,
         kind_str = "vertex shader";
         code = pgraph_glsl_gen_vsh(&module->key.vsh.state,
                                    module->key.vsh.glsl_opts);
-        break;
-    case GL_GEOMETRY_SHADER:
-        kind_str = "geometry shader";
-        code = pgraph_glsl_gen_geom(&module->key.geom.state,
-                                    module->key.geom.glsl_opts);
         break;
     case GL_FRAGMENT_SHADER:
         kind_str = "fragment shader";
@@ -197,19 +185,14 @@ static void generate_shaders(PGRAPHGLState *r, ShaderBinding *binding)
     ShaderState *state = &binding->state;
     ShaderModuleCacheKey key;
 
-    bool need_geometry_shader = pgraph_glsl_need_geom(&state->geom);
-    if (need_geometry_shader) {
-        memset(&key, 0, sizeof(key));
-        key.kind = GL_GEOMETRY_SHADER;
-        key.geom.state = state->geom;
-        glAttachShader(program, get_shader_module_for_key(r, &key));
-    }
-
     /* create the vertex shader */
     memset(&key, 0, sizeof(key));
     key.kind = GL_VERTEX_SHADER;
     key.vsh.state = state->vsh;
-    key.vsh.glsl_opts.prefix_outputs = need_geometry_shader;
+    key.vsh.glsl_opts.storage_buffers =
+        r->supported_extensions.shader_storage_buffer_object;
+    key.vsh.glsl_opts.vertex_data_binding = PGRAPH_GL_VERTEX_DATA_BINDING;
+    key.vsh.glsl_opts.prim_data_binding = PGRAPH_GL_PRIM_DATA_BINDING;
     glAttachShader(program, get_shader_module_for_key(r, &key));
 
     /* generate a fragment shader from register combiners */
@@ -232,8 +215,8 @@ static void generate_shaders(PGRAPHGLState *r, ShaderBinding *binding)
     glUseProgram(program);
 
     binding->gl_program = program;
-    binding->gl_primitive_mode = get_gl_primitive_mode(
-        state->geom.polygon_front_mode, state->geom.primitive_mode);
+    binding->gl_primitive_mode =
+        get_gl_primitive_mode(state->vsh.primitive_mode);
     binding->initialized = true;
 
     set_texture_sampler_uniforms(binding);
@@ -342,8 +325,7 @@ bool pgraph_gl_shader_load_from_memory(ShaderBinding *binding)
     binding->program = NULL;
     binding->gl_program = gl_program;
     binding->gl_primitive_mode =
-        get_gl_primitive_mode(binding->state.geom.polygon_front_mode,
-                              binding->state.geom.primitive_mode);
+        get_gl_primitive_mode(binding->state.vsh.primitive_mode);
     binding->initialized = true;
 
     set_texture_sampler_uniforms(binding);

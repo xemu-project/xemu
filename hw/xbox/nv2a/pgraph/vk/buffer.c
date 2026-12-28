@@ -19,6 +19,9 @@
 
 #include "renderer.h"
 
+#define MAX_INLINE_DRAW_SIZE \
+    (NV2A_VERTEXSHADER_ATTRIBUTES * NV2A_MAX_BATCH_LENGTH * 4 * sizeof(float))
+
 static void create_buffer(PGRAPHState *pg, StorageBuffer *buffer)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
@@ -49,6 +52,14 @@ void pgraph_vk_init_buffers(NV2AState *d)
     PGRAPHVkState *r = pg->vk_renderer_state;
 
     // FIXME: Profile buffer sizes
+
+    VkDeviceSize max_storage_buffer_range =
+        r->device_props.limits.maxStorageBufferRange;
+
+    /* Draws are not split, and Vulkan guarantees a range of only 2^27 bytes */
+    QEMU_BUILD_BUG_MSG(MAX_INLINE_DRAW_SIZE + 4 > (1 << 27),
+                       "A maximal inline buffer draw must fit in the smallest "
+                       "storage buffer range");
 
     VmaAllocationCreateInfo host_alloc_create_info = {
         .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
@@ -99,10 +110,24 @@ void pgraph_vk_init_buffers(NV2AState *d)
         .buffer_size = r->storage_buffers[BUFFER_INDEX].buffer_size,
     };
 
+    r->storage_buffers[BUFFER_PRIM] = (StorageBuffer){
+        .alloc_info = device_alloc_create_info,
+        .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        .buffer_size =
+            MIN(sizeof(pg->inline_elements) * 100, max_storage_buffer_range),
+    };
+
+    r->storage_buffers[BUFFER_PRIM_STAGING] = (StorageBuffer){
+        .alloc_info = host_alloc_create_info,
+        .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        .buffer_size = r->storage_buffers[BUFFER_PRIM].buffer_size,
+    };
+
     // FIXME: Don't assume that we can render with host mapped buffer
     r->storage_buffers[BUFFER_VERTEX_RAM] = (StorageBuffer){
         .alloc_info = host_alloc_create_info,
-        .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
         .buffer_size = memory_region_size(d->vram),
     };
 
@@ -113,9 +138,8 @@ void pgraph_vk_init_buffers(NV2AState *d)
     r->storage_buffers[BUFFER_VERTEX_INLINE] = (StorageBuffer){
         .alloc_info = device_alloc_create_info,
         .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                 VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-        .buffer_size = NV2A_VERTEXSHADER_ATTRIBUTES * NV2A_MAX_BATCH_LENGTH *
-                       4 * sizeof(float) * 10,
+                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        .buffer_size = MIN(MAX_INLINE_DRAW_SIZE * 10, max_storage_buffer_range),
     };
 
     r->storage_buffers[BUFFER_VERTEX_INLINE_STAGING] = (StorageBuffer){
@@ -145,6 +169,7 @@ void pgraph_vk_init_buffers(NV2AState *d)
 
     int buffers_to_map[] = { BUFFER_VERTEX_RAM,
                              BUFFER_INDEX_STAGING,
+                             BUFFER_PRIM_STAGING,
                              BUFFER_VERTEX_INLINE_STAGING,
                              BUFFER_UNIFORM_STAGING };
 
@@ -153,6 +178,8 @@ void pgraph_vk_init_buffers(NV2AState *d)
             r->allocator, r->storage_buffers[buffers_to_map[i]].allocation,
             (void **)&r->storage_buffers[buffers_to_map[i]].mapped));
     }
+
+    pgraph_prim_rewrite_init(&r->prim_rewrite_buf);
 }
 
 void pgraph_vk_finalize_buffers(NV2AState *d)
@@ -166,6 +193,8 @@ void pgraph_vk_finalize_buffers(NV2AState *d)
         }
         destroy_buffer(pg, &r->storage_buffers[i]);
     }
+
+    pgraph_prim_rewrite_finalize(&r->prim_rewrite_buf);
 
     g_free(r->uploaded_bitmap);
     r->uploaded_bitmap = NULL;

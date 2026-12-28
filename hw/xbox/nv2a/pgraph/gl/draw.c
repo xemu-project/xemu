@@ -19,7 +19,6 @@
  * License along with this library; if not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "qemu/fast-hash.h"
 #include "hw/xbox/nv2a/nv2a_int.h"
 #include "debug.h"
 #include "renderer.h"
@@ -158,7 +157,6 @@ void pgraph_gl_draw_begin(NV2AState *d)
     assert(r->color_binding || r->zeta_binding);
 
     pgraph_gl_bind_textures(d);
-    pgraph_gl_bind_shaders(pg);
 
     glColorMask(mask_red, mask_green, mask_blue, mask_alpha);
     glDepthMask(!!(control_0 & NV_PGRAPH_CONTROL_0_ZWRITEENABLE));
@@ -397,7 +395,20 @@ void pgraph_gl_flush_draw(NV2AState *d)
     if (!(r->color_binding || r->zeta_binding)) {
         return;
     }
-    assert(r->shader_binding);
+
+    PrimAssemblyState assembly = {
+        .primitive_mode = pg->primitive_mode,
+        .polygon_mode = (enum ShaderPolygonMode)GET_MASK(
+            pgraph_reg_r(pg, NV_PGRAPH_SETUPRASTER),
+            NV_PGRAPH_SETUPRASTER_FRONTFACEMODE),
+        .last_provoking = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CONTROL_3),
+                                   NV_PGRAPH_CONTROL_3_PROVOKING_VERTEX) ==
+                          NV_PGRAPH_CONTROL_3_PROVOKING_VERTEX_LAST,
+        .flat_shading = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CONTROL_3),
+                                 NV_PGRAPH_CONTROL_3_SHADEMODE) ==
+                        NV_PGRAPH_CONTROL_3_SHADEMODE_FLAT,
+    };
+    PrimRewrite prims;
 
     if (pg->draw_arrays_length) {
         NV2A_GL_DPRINTF(false, "Draw Arrays");
@@ -410,10 +421,14 @@ void pgraph_gl_flush_draw(NV2AState *d)
                                       pg->draw_arrays_max_count - 1,
                                       false, 0,
                                       pg->draw_arrays_max_count - 1);
-        glMultiDrawArrays(r->shader_binding->gl_primitive_mode,
-                          pg->draw_arrays_start,
-                          pg->draw_arrays_count,
-                          pg->draw_arrays_length);
+        for (int i = 0; i < pg->draw_arrays_length; i++) {
+            assembly.lead_index =
+                MAX(assembly.lead_index,
+                    pg->draw_arrays_start[i] + pg->draw_arrays_count[i]);
+        }
+        prims = pgraph_prim_rewrite_ranges(
+            &r->prim_rewrite_buf, assembly, pg->draw_arrays_start,
+            pg->draw_arrays_count, pg->draw_arrays_length);
     } else if (pg->inline_elements_length) {
         NV2A_GL_DPRINTF(false, "Inline Elements");
         nv2a_profile_inc_counter(NV2A_PROF_INLINE_ELEMENTS);
@@ -430,71 +445,32 @@ void pgraph_gl_flush_draw(NV2AState *d)
         pgraph_gl_bind_vertex_attributes(
                 d, min_element, max_element, false, 0,
                 pg->inline_elements[pg->inline_elements_length - 1]);
-
-        VertexKey k;
-        memset(&k, 0, sizeof(VertexKey));
-        k.count = pg->inline_elements_length;
-        k.gl_type = GL_UNSIGNED_INT;
-        k.gl_normalize = GL_FALSE;
-        k.stride = sizeof(uint32_t);
-        uint64_t h = fast_hash((uint8_t*)pg->inline_elements,
-                               pg->inline_elements_length * 4);
-
-        LruNode *node = lru_lookup(&r->element_cache, h, &k);
-        VertexLruNode *found = container_of(node, VertexLruNode, node);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, found->gl_buffer);
-        if (!found->initialized) {
-            nv2a_profile_inc_counter(NV2A_PROF_GEOM_BUFFER_UPDATE_4);
-            glBufferData(GL_ELEMENT_ARRAY_BUFFER,
-                         pg->inline_elements_length * 4,
-                         pg->inline_elements, GL_STATIC_DRAW);
-            found->initialized = true;
-        } else {
-            nv2a_profile_inc_counter(NV2A_PROF_GEOM_BUFFER_UPDATE_4_NOTDIRTY);
-        }
-        glDrawElements(r->shader_binding->gl_primitive_mode,
-                       pg->inline_elements_length, GL_UNSIGNED_INT,
-                       (void *)0);
+        assembly.lead_index = max_element + 1;
+        prims = pgraph_prim_rewrite_indexed(&r->prim_rewrite_buf, assembly,
+                                            pg->inline_elements,
+                                            pg->inline_elements_length);
     } else if (pg->inline_buffer_length) {
         NV2A_GL_DPRINTF(false, "Inline Buffer");
         nv2a_profile_inc_counter(NV2A_PROF_INLINE_BUFFERS);
         assert(pg->inline_array_length == 0);
 
-        if (pg->compressed_attrs) {
-            pg->compressed_attrs = 0;
-            pgraph_gl_bind_shaders(pg);
-        }
-
-        for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
-            VertexAttribute *attr = &pg->vertex_attributes[i];
-            if (attr->inline_buffer_populated) {
-                nv2a_profile_inc_counter(NV2A_PROF_GEOM_BUFFER_UPDATE_3);
-                glBindBuffer(GL_ARRAY_BUFFER, r->gl_inline_buffer[i]);
-                glBufferData(GL_ARRAY_BUFFER,
-                             pg->inline_buffer_length * sizeof(float) * 4,
-                             attr->inline_buffer, GL_STREAM_DRAW);
-                glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, 0, 0);
-                glEnableVertexAttribArray(i);
-                attr->inline_buffer_populated = false;
-                memcpy(attr->inline_value,
-                       attr->inline_buffer + (pg->inline_buffer_length - 1) * 4,
-                       sizeof(attr->inline_value));
-            } else {
-                glDisableVertexAttribArray(i);
-                glVertexAttrib4fv(i, attr->inline_value);
-            }
-        }
-
-        glDrawArrays(r->shader_binding->gl_primitive_mode,
-                     0, pg->inline_buffer_length);
+        pgraph_gl_bind_inline_buffer(d);
+        assembly.lead_index = pg->inline_buffer_length;
+        prims = pgraph_prim_rewrite_sequential(&r->prim_rewrite_buf, assembly,
+                                               0, pg->inline_buffer_length);
     } else if (pg->inline_array_length) {
         NV2A_GL_DPRINTF(false, "Inline Array");
         nv2a_profile_inc_counter(NV2A_PROF_INLINE_ARRAYS);
 
         unsigned int index_count = pgraph_gl_bind_inline_array(d);
-        glDrawArrays(r->shader_binding->gl_primitive_mode,
-                     0, index_count);
+        assembly.lead_index = index_count;
+        prims = pgraph_prim_rewrite_sequential(&r->prim_rewrite_buf, assembly,
+                                               0, index_count);
     } else {
         NV2A_GL_DPRINTF(true, "EMPTY NV097_SET_BEGIN_END");
+        return;
     }
+
+    pgraph_gl_bind_shaders(pg);
+    pgraph_gl_draw_prims(pg, prims);
 }

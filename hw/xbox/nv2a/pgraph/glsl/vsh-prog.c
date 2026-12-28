@@ -211,6 +211,7 @@ static bool ilu_force_scalar[] = {
 
 #define OUTPUT_REG_POS 0
 #define OUTPUT_REG_FOG 5
+#define OUTPUT_REG_A0 15
 
 static const char* out_reg_name[] = {
     "oPos",
@@ -539,20 +540,9 @@ static MString *decode_token(const uint32_t *shader_token)
 
 static const char* vsh_header =
     "\n"
-    "int A0 = 0;\n"
+    "int A0;\n"
     "\n"
-    "vec4 R0 = vec4(0.0,0.0,0.0,0.0);\n"
-    "vec4 R1 = vec4(0.0,0.0,0.0,0.0);\n"
-    "vec4 R2 = vec4(0.0,0.0,0.0,0.0);\n"
-    "vec4 R3 = vec4(0.0,0.0,0.0,0.0);\n"
-    "vec4 R4 = vec4(0.0,0.0,0.0,0.0);\n"
-    "vec4 R5 = vec4(0.0,0.0,0.0,0.0);\n"
-    "vec4 R6 = vec4(0.0,0.0,0.0,0.0);\n"
-    "vec4 R7 = vec4(0.0,0.0,0.0,0.0);\n"
-    "vec4 R8 = vec4(0.0,0.0,0.0,0.0);\n"
-    "vec4 R9 = vec4(0.0,0.0,0.0,0.0);\n"
-    "vec4 R10 = vec4(0.0,0.0,0.0,0.0);\n"
-    "vec4 R11 = vec4(0.0,0.0,0.0,0.0);\n"
+    "vec4 R0, R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11;\n"
     "#define R12 oPos\n" /* R12 is a mirror of oPos */
     "\n"
 
@@ -761,6 +751,101 @@ static const char* vsh_header =
     "  return t;\n"
     "}\n";
 
+typedef struct Liveness {
+    /* Component masks, x in bit 3 as in the output mask fields */
+    uint8_t reg[16];
+    bool a0;
+} Liveness;
+
+static void mark_input_live(Liveness *live, const uint32_t *token,
+                            VshFieldName mux_field, VshFieldName neg_field,
+                            int reg)
+{
+    switch (vsh_get_field(token, mux_field)) {
+    case PARAM_R:
+        for (int i = 1; i <= 4; i++) {
+            live->reg[reg] |= 8 >> vsh_get_field(token, neg_field + i);
+        }
+        break;
+    case PARAM_C:
+        if (vsh_get_field(token, FLD_A0X)) {
+            live->a0 = true;
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/*
+ * Given the registers that are live after an instruction, determine if the
+ * instruction writes any of them, and if so update the set to the registers
+ * that are live before it.
+ */
+static bool update_liveness(const uint32_t *token, Liveness *live)
+{
+    VshMAC mac = vsh_get_field(token, FLD_MAC);
+    VshILU ilu = vsh_get_field(token, FLD_ILU);
+    bool paired = mac != MAC_NOP && ilu != ILU_NOP;
+    int out_r = vsh_get_field(token, FLD_OUT_R);
+
+    int mac_reg = out_r;
+    uint8_t mac_mask = vsh_get_field(token, FLD_OUT_MAC_MASK);
+    if (mac == MAC_NOP || mac == MAC_ARL || (paired && out_r == 1)) {
+        mac_mask = 0;
+    }
+
+    int ilu_reg = paired ? 1 : out_r;
+    uint8_t ilu_mask =
+        ilu == ILU_NOP ? 0 : vsh_get_field(token, FLD_OUT_ILU_MASK);
+
+    bool writes_a0 = mac == MAC_ARL;
+    uint8_t pos_mask = 0;
+    uint8_t out_mask = vsh_get_field(token, FLD_OUT_O_MASK);
+    bool out_op_present = vsh_get_field(token, FLD_OUT_MUX) == OMUX_MAC ?
+                              mac != MAC_NOP :
+                              ilu != ILU_NOP;
+    if (out_mask && out_op_present &&
+        vsh_get_field(token, FLD_OUT_ORB) != OUTPUT_C) {
+        int out_reg = vsh_get_field(token, FLD_OUT_ADDRESS) & 0xF;
+        if (out_reg == OUTPUT_REG_POS) {
+            pos_mask = out_mask;
+        } else if (out_reg == OUTPUT_REG_A0) {
+            writes_a0 = true;
+        }
+    }
+
+    if (!((live->reg[mac_reg] & mac_mask) || (live->reg[ilu_reg] & ilu_mask) ||
+          (live->reg[12] & pos_mask) || (writes_a0 && live->a0))) {
+        return false;
+    }
+
+    live->reg[mac_reg] &= ~mac_mask;
+    live->reg[ilu_reg] &= ~ilu_mask;
+    live->reg[12] &= ~pos_mask;
+    if (mac == MAC_ARL) {
+        live->a0 = false;
+    }
+
+    if (mac != MAC_NOP) {
+        if (mac_opcode_params[mac].A) {
+            mark_input_live(live, token, FLD_A_MUX, FLD_A_NEG,
+                            vsh_get_field(token, FLD_A_R));
+        }
+        if (mac_opcode_params[mac].B) {
+            mark_input_live(live, token, FLD_B_MUX, FLD_B_NEG,
+                            vsh_get_field(token, FLD_B_R));
+        }
+    }
+    if ((mac != MAC_NOP && mac_opcode_params[mac].C) || ilu != ILU_NOP) {
+        mark_input_live(live, token, FLD_C_MUX, FLD_C_NEG,
+                        (vsh_get_field(token, FLD_C_R_HIGH) << 2) |
+                            vsh_get_field(token, FLD_C_R_LOW));
+    }
+
+    return true;
+}
+
 void pgraph_glsl_gen_vsh_prog(uint16_t version, const uint32_t *tokens,
                               unsigned int length, MString *header,
                               MString *body)
@@ -768,11 +853,39 @@ void pgraph_glsl_gen_vsh_prog(uint16_t version, const uint32_t *tokens,
 
     mstring_append(header, vsh_header);
 
+    mstring_append(body,
+        "  A0 = 0;\n"
+        "  R0 = R1 = R2 = R3 = R4 = R5 = vec4(0.0);\n"
+        "  R6 = R7 = R8 = R9 = R10 = R11 = vec4(0.0);\n");
+
     bool has_final = false;
     int slot;
 
-    for (slot=0; slot < length; slot++) {
+    for (slot = 0; slot < length; slot++) {
+        if (vsh_get_field(&tokens[slot * VSH_TOKEN_SIZE], FLD_FINAL)) {
+            has_final = true;
+            break;
+        }
+    }
+    assert(has_final);
+    int num_slots = slot + 1;
+
+    /* Only the instructions that oPos depends on run when `full` is false */
+    bool affects_position[NV2A_MAX_TRANSFORM_PROGRAM_LENGTH];
+    Liveness live = { .reg[12] = 0xf };
+    assert(num_slots <= ARRAY_SIZE(affects_position));
+    for (slot = num_slots - 1; slot >= 0; slot--) {
+        affects_position[slot] =
+            update_liveness(&tokens[slot * VSH_TOKEN_SIZE], &live);
+    }
+
+    bool in_full_block = false;
+    for (slot = 0; slot < num_slots; slot++) {
         const uint32_t* cur_token = &tokens[slot * VSH_TOKEN_SIZE];
+        if (in_full_block == affects_position[slot]) {
+            mstring_append(body, in_full_block ? "  }\n" : "  if (full) {\n");
+            in_full_block = !in_full_block;
+        }
         MString *token_str = decode_token(cur_token);
         mstring_append_fmt(body,
                            "  /* Slot %d: 0x%08X 0x%08X 0x%08X 0x%08X */\n"
@@ -780,13 +893,10 @@ void pgraph_glsl_gen_vsh_prog(uint16_t version, const uint32_t *tokens,
                            slot, cur_token[0], cur_token[1], cur_token[2],
                            cur_token[3], mstring_get_str(token_str));
         mstring_unref(token_str);
-
-        if (vsh_get_field(cur_token, FLD_FINAL)) {
-            has_final = true;
-            break;
-        }
     }
-    assert(has_final);
+    if (in_full_block) {
+        mstring_append(body, "  }\n");
+    }
 
     mstring_append(body,
         /* The shaders leave the result in screen space, while OpenGL expects it
@@ -794,7 +904,7 @@ void pgraph_glsl_gen_vsh_prog(uint16_t version, const uint32_t *tokens,
          */
         "  oPos.xy = roundScreenCoords(oPos.xy);\n"
         "  oPos.w = clampAwayZeroInf(oPos.w);\n"
-        "  vec4 vtxPos = oPos;\n"
+        "  screenPos = oPos;\n"
         "  oPos.xy = (2.0f * oPos.xy - surfaceSize) / surfaceSize;\n"
         "  oPos.z = oPos.z / clipRange.y;\n"
 
