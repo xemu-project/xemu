@@ -22,6 +22,19 @@
 
 #include "hw/xbox/nv2a/debug_gl.h"
 
+#ifdef __APPLE__
+#include <IOSurface/IOSurface.h>
+#include <OpenGL/OpenGL.h>
+#include <OpenGL/CGLIOSurface.h>
+
+// OpenGL can only texture from BGRA IOSurfaces
+#define DISPLAY_FORMAT VK_FORMAT_B8G8R8A8_UNORM
+#define DISPLAY_GL_FORMAT GL_BGRA
+#else
+#define DISPLAY_FORMAT VK_FORMAT_R8G8B8A8_UNORM
+#define DISPLAY_GL_FORMAT GL_RGBA
+#endif
+
 static uint8_t *convert_texture_data__CR8YB8CB8YA8(uint8_t *data_out,
                                                    const uint8_t *data_in,
                                                    unsigned int width,
@@ -322,7 +335,7 @@ static void create_render_pass(PGRAPHState *pg)
 
     VkAttachmentReference color_reference;
     attachment = (VkAttachmentDescription){
-        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .format = DISPLAY_FORMAT,
         .samples = VK_SAMPLE_COUNT_1_BIT,
         .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
         .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
@@ -543,10 +556,10 @@ static void destroy_current_display_image(PGRAPHState *pg)
 
     destroy_frame_buffer(pg);
 
-#if HAVE_EXTERNAL_MEMORY
     glDeleteTextures(1, &d->gl_texture_id);
     d->gl_texture_id = 0;
 
+#if HAVE_EXTERNAL_MEMORY
     glDeleteMemoryObjectsEXT(1, &d->gl_memory_obj);
     d->gl_memory_obj = 0;
 
@@ -554,6 +567,23 @@ static void destroy_current_display_image(PGRAPHState *pg)
     CloseHandle(d->handle);
     d->handle = 0;
 #endif
+#else
+#ifdef __APPLE__
+    if (d->iosurface) {
+        vkDestroyBuffer(r->device, d->readback_buffer, NULL);
+        vkFreeMemory(r->device, d->iosurface_memory, NULL);
+        d->iosurface_memory = VK_NULL_HANDLE;
+        CFRelease(d->iosurface);
+        d->iosurface = NULL;
+    } else
+#endif
+    {
+        vmaDestroyBuffer(r->allocator, d->readback_buffer,
+                         d->readback_allocation);
+    }
+    d->readback_buffer = VK_NULL_HANDLE;
+    d->readback_allocation = VK_NULL_HANDLE;
+    d->readback_ptr = NULL;
 #endif
 
     vkDestroyImageView(r->device, d->image_view, NULL);
@@ -567,6 +597,163 @@ static void destroy_current_display_image(PGRAPHState *pg)
 
     d->draw_time = 0;
 }
+
+#ifdef __APPLE__
+static CFNumberRef cf_number(int64_t value)
+{
+    return CFNumberCreate(NULL, kCFNumberSInt64Type, &value);
+}
+
+static IOSurfaceRef create_iosurface(int width, int height, size_t stride,
+                                     size_t size)
+{
+    const void *keys[] = {
+        kIOSurfaceWidth,       kIOSurfaceHeight,    kIOSurfaceBytesPerElement,
+        kIOSurfaceBytesPerRow, kIOSurfaceAllocSize, kIOSurfacePixelFormat,
+    };
+    const void *values[] = {
+        cf_number(width),  cf_number(height), cf_number(4),
+        cf_number(stride), cf_number(size),   cf_number('BGRA'),
+    };
+    CFDictionaryRef properties =
+        CFDictionaryCreate(NULL, keys, values, ARRAY_SIZE(keys),
+                           &kCFTypeDictionaryKeyCallBacks,
+                           &kCFTypeDictionaryValueCallBacks);
+    IOSurfaceRef surface = IOSurfaceCreate(properties);
+    CFRelease(properties);
+    for (int i = 0; i < ARRAY_SIZE(values); i++) {
+        CFRelease(values[i]);
+    }
+
+    if (surface && (IOSurfaceGetBytesPerRow(surface) != stride ||
+                    IOSurfaceGetAllocSize(surface) < size)) {
+        CFRelease(surface);
+        surface = NULL;
+    }
+
+    return surface;
+}
+
+/*
+ * OpenGL can texture from an IOSurface, and Vulkan can import the memory of
+ * one as a buffer. Copying a frame into that buffer makes it available to
+ * OpenGL without leaving the GPU. Requires unified memory, as nothing tells
+ * the IOSurface it was written to; the Vulkan renderer is only built for
+ * Apple Silicon on macOS.
+ */
+static bool create_iosurface_display_buffer(PGRAPHState *pg, int width,
+                                            int height)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    PGRAPHVkDisplayState *d = &r->display;
+
+    if (!r->external_memory_host_extension_enabled) {
+        return false;
+    }
+
+    VkPhysicalDeviceExternalMemoryHostPropertiesEXT host_props = {
+        .sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT,
+    };
+    VkPhysicalDeviceProperties2 props = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+        .pNext = &host_props,
+    };
+    vkGetPhysicalDeviceProperties2(r->physical_device, &props);
+
+    size_t stride = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * 4);
+    size_t size = IOSurfaceAlignProperty(kIOSurfaceAllocSize, stride * height);
+    size = ROUND_UP(size, host_props.minImportedHostPointerAlignment);
+
+    IOSurfaceRef surface = create_iosurface(width, height, stride, size);
+    if (!surface) {
+        return false;
+    }
+
+    // The mapping lasts as long as the surface does
+    IOSurfaceLock(surface, 0, NULL);
+    void *ptr = IOSurfaceGetBaseAddress(surface);
+    IOSurfaceUnlock(surface, 0, NULL);
+
+    VkExternalMemoryBufferCreateInfo external_memory_buffer_create_info = {
+        .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
+        .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
+    };
+    VkBufferCreateInfo buffer_create_info = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .pNext = &external_memory_buffer_create_info,
+        .size = size,
+        .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+    VkBuffer buffer;
+    VK_CHECK(vkCreateBuffer(r->device, &buffer_create_info, NULL, &buffer));
+
+    VkMemoryRequirements memory_requirements;
+    vkGetBufferMemoryRequirements(r->device, buffer, &memory_requirements);
+
+    VkMemoryHostPointerPropertiesEXT host_pointer_props = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT,
+    };
+    VkResult result = vkGetMemoryHostPointerPropertiesEXT(
+        r->device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, ptr,
+        &host_pointer_props);
+    uint32_t memory_type_bits = memory_requirements.memoryTypeBits &
+                                host_pointer_props.memoryTypeBits;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+
+    if (result == VK_SUCCESS && memory_type_bits) {
+        VkImportMemoryHostPointerInfoEXT import_info = {
+            .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT,
+            .handleType =
+                VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
+            .pHostPointer = ptr,
+        };
+        VkMemoryAllocateInfo alloc_info = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+            .pNext = &import_info,
+            .allocationSize = size,
+            .memoryTypeIndex = ctz32(memory_type_bits),
+        };
+        result = vkAllocateMemory(r->device, &alloc_info, NULL, &memory);
+    }
+
+    if (result != VK_SUCCESS || !memory_type_bits) {
+        vkDestroyBuffer(r->device, buffer, NULL);
+        CFRelease(surface);
+        return false;
+    }
+
+    VK_CHECK(vkBindBufferMemory(r->device, buffer, memory, 0));
+
+    glGenTextures(1, &d->gl_texture_id);
+    glBindTexture(GL_TEXTURE_RECTANGLE, d->gl_texture_id);
+    CGLError error = CGLTexImageIOSurface2D(
+        CGLGetCurrentContext(), GL_TEXTURE_RECTANGLE, GL_RGBA, width, height,
+        GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, surface, 0);
+    if (error != kCGLNoError) {
+        glDeleteTextures(1, &d->gl_texture_id);
+        d->gl_texture_id = 0;
+        vkDestroyBuffer(r->device, buffer, NULL);
+        vkFreeMemory(r->device, memory, NULL);
+        CFRelease(surface);
+        return false;
+    }
+    glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    // The texture is sampled from the UI's context
+    glFlush();
+    ASSERT_NO_GL_ERROR();
+
+    d->gl_texture_target = GL_TEXTURE_RECTANGLE;
+    d->iosurface = surface;
+    d->iosurface_memory = memory;
+    d->iosurface_row_length = stride / 4;
+    d->readback_buffer = buffer;
+
+    return true;
+}
+#endif
 
 // FIXME: We may need to use two images. One for actually rendering display,
 // and another for GL in the correct tiling mode
@@ -611,7 +798,7 @@ static void create_display_image(PGRAPHState *pg, int width, int height)
         .extent.depth = 1,
         .mipLevels = 1,
         .arrayLayers = 1,
-        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .format = DISPLAY_FORMAT,
         .tiling = use_optimal_tiling ? VK_IMAGE_TILING_OPTIMAL : VK_IMAGE_TILING_LINEAR,
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
         .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
@@ -619,6 +806,7 @@ static void create_display_image(PGRAPHState *pg, int width, int height)
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
 
+#if HAVE_EXTERNAL_MEMORY
     VkExternalMemoryImageCreateInfo external_memory_image_create_info = {
         .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
 #ifdef WIN32
@@ -628,6 +816,9 @@ static void create_display_image(PGRAPHState *pg, int width, int height)
 #endif
     };
     image_create_info.pNext = &external_memory_image_create_info;
+#else
+    image_create_info.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+#endif
 
     VK_CHECK(vkCreateImage(r->device, &image_create_info, NULL, &d->image));
 
@@ -643,6 +834,7 @@ static void create_display_image(PGRAPHState *pg, int width, int height)
                                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
     };
 
+#if HAVE_EXTERNAL_MEMORY
     VkExportMemoryAllocateInfo export_memory_alloc_info = {
         .sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO,
         .handleTypes =
@@ -654,6 +846,7 @@ static void create_display_image(PGRAPHState *pg, int width, int height)
             ,
     };
     alloc_info.pNext = &export_memory_alloc_info;
+#endif
 
     VK_CHECK(vkAllocateMemory(r->device, &alloc_info, NULL, &d->memory));
     VK_CHECK(vkBindImageMemory(r->device, d->image, d->memory, 0));
@@ -714,6 +907,42 @@ static void create_display_image(PGRAPHState *pg, int width, int height)
                          image_create_info.extent.width,
                          image_create_info.extent.height, d->gl_memory_obj, 0);
     ASSERT_NO_GL_ERROR();
+    d->gl_texture_target = GL_TEXTURE_2D;
+
+#else
+
+    bool have_iosurface = false;
+#ifdef __APPLE__
+    have_iosurface = create_iosurface_display_buffer(pg, width, height);
+#endif
+
+    if (!have_iosurface) {
+        VkBufferCreateInfo buffer_create_info = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = (VkDeviceSize)width * height * 4,
+            .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        };
+        VmaAllocationCreateInfo buffer_alloc_create_info = {
+            .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
+            .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT |
+                     VMA_ALLOCATION_CREATE_MAPPED_BIT,
+        };
+        VmaAllocationInfo buffer_alloc_info;
+        VK_CHECK(vmaCreateBuffer(r->allocator, &buffer_create_info,
+                                 &buffer_alloc_create_info, &d->readback_buffer,
+                                 &d->readback_allocation, &buffer_alloc_info));
+        d->readback_ptr = buffer_alloc_info.pMappedData;
+
+        glGenTextures(1, &d->gl_texture_id);
+        glBindTexture(GL_TEXTURE_2D, d->gl_texture_id);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexImage2D(GL_TEXTURE_2D, 0, gl_internal_format, width, height, 0,
+                     DISPLAY_GL_FORMAT, GL_UNSIGNED_BYTE, NULL);
+        ASSERT_NO_GL_ERROR();
+        d->gl_texture_target = GL_TEXTURE_2D;
+    }
 
 #endif // HAVE_EXTERNAL_MEMORY
 
@@ -927,7 +1156,7 @@ static void render_display(PGRAPHState *pg, SurfaceBinding *surface)
                                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     pgraph_vk_transition_image_layout(
-        pg, cmd, disp->image, VK_FORMAT_R8G8B8A8_UNORM,
+        pg, cmd, disp->image, DISPLAY_FORMAT,
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
     VkRenderPassBeginInfo render_pass_begin_info = {
@@ -991,14 +1220,50 @@ static void render_display(PGRAPHState *pg, SurfaceBinding *surface)
                                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
+#if HAVE_EXTERNAL_MEMORY
     pgraph_vk_transition_image_layout(pg, cmd, disp->image,
                                       VK_FORMAT_R8G8B8_UNORM,
                                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+#else
+    pgraph_vk_transition_image_layout(pg, cmd, disp->image,
+                                      DISPLAY_FORMAT,
+                                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+
+    VkBufferImageCopy readback_region = {
+#ifdef __APPLE__
+        .bufferRowLength = disp->iosurface ? disp->iosurface_row_length : 0,
+#endif
+        .imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+        .imageSubresource.layerCount = 1,
+        .imageExtent.width = disp->width,
+        .imageExtent.height = disp->height,
+        .imageExtent.depth = 1,
+    };
+    vkCmdCopyImageToBuffer(cmd, disp->image,
+                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           disp->readback_buffer, 1, &readback_region);
+#endif
 
     pgraph_vk_end_debug_marker(r, cmd);
     pgraph_vk_end_single_time_commands(pg, cmd);
     nv2a_profile_inc_counter(NV2A_PROF_QUEUE_SUBMIT_5);
+
+#if !HAVE_EXTERNAL_MEMORY
+    // Nothing to upload if the frame was copied into the texture's IOSurface
+    if (disp->readback_ptr) {
+        VK_CHECK(vmaInvalidateAllocation(
+            r->allocator, disp->readback_allocation, 0, VK_WHOLE_SIZE));
+        glBindTexture(GL_TEXTURE_2D, disp->gl_texture_id);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, disp->width, disp->height,
+                        DISPLAY_GL_FORMAT, GL_UNSIGNED_BYTE,
+                        disp->readback_ptr);
+        // The texture is sampled from the UI's context
+        glFlush();
+        ASSERT_NO_GL_ERROR();
+    }
+#endif
 
     disp->draw_time = surface->draw_time;
 }

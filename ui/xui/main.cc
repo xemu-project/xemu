@@ -63,6 +63,7 @@ static ImGuiStyle g_base_style;
 static float g_last_scale;
 static int g_vsync;
 static GLuint g_tex;
+static GLenum g_tex_target = GL_TEXTURE_2D;
 static bool g_flip_req;
 
 
@@ -183,9 +184,10 @@ void xemu_hud_should_capture_kbd_mouse(int *kbd, int *mouse)
     if (mouse) *mouse = io.WantCaptureMouse;
 }
 
-void xemu_hud_set_framebuffer_texture(GLuint tex, bool flip)
+void xemu_hud_set_framebuffer_texture(GLuint tex, GLenum target, bool flip)
 {
     g_tex = tex;
+    g_tex_target = target;
     g_flip_req = flip;
 }
 
@@ -206,7 +208,7 @@ void xemu_hud_update(void)
     if (!first_boot_window.is_open) {
         int ww, wh;
         SDL_GetWindowSizeInPixels(xemu_get_window(), &ww, &wh);
-        RenderFramebuffer(g_tex, ww, wh, g_flip_req);
+        RenderFramebuffer(g_tex, g_tex_target, ww, wh, g_flip_req);
     }
 
     ImGui_ImplOpenGL3_NewFrame();
@@ -333,7 +335,7 @@ void xemu_hud_render()
     }
 
     if (g_screenshot_pending) {
-        SaveScreenshot(g_tex, g_flip_req);
+        SaveScreenshot(g_tex, g_tex_target, g_flip_req);
         g_screenshot_pending = false;
     }
 }

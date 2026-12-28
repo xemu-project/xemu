@@ -840,7 +840,9 @@ static void gl_render_frame(struct xemu_console *scon)
      * the guest code isn't using HW accelerated rendering, but just blitting
      * to the framebuffer, fall back to the VGA path.
      */
-    GLuint tex = nv2a_get_framebuffer_surface();
+    NV2AFramebufferSurface fb = nv2a_get_framebuffer_surface();
+    GLuint tex = fb.texture;
+    GLenum tex_target = fb.target;
 
     ASSERT_NO_GL_ERROR();
 
@@ -849,6 +851,7 @@ static void gl_render_frame(struct xemu_console *scon)
         // FIXME: Don't upload if notdirty
         xb_surface_gl_create_texture(scon->surface);
         tex = scon->surface->texture;
+        tex_target = GL_TEXTURE_2D;
         scon->surface->texture = 0;
         flip_required = true;
         release_surface_texture = true;
@@ -863,8 +866,8 @@ static void gl_render_frame(struct xemu_console *scon)
 
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
-    xemu_snapshots_set_framebuffer_texture(tex, flip_required);
-    xemu_hud_set_framebuffer_texture(tex, flip_required);
+    xemu_snapshots_set_framebuffer_texture(tex, tex_target, flip_required);
+    xemu_hud_set_framebuffer_texture(tex, tex_target, flip_required);
 
     /* FIXME: Finer locking. Event handlers in segments of the code expect
      * to be running on the main thread with the BQL. For now, acquire the

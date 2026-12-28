@@ -30,7 +30,14 @@ VkDeviceSize pgraph_vk_update_index_buffer(PGRAPHState *pg, void *data,
 {
     nv2a_profile_inc_counter(NV2A_PROF_GEOM_BUFFER_UPDATE_2);
     return pgraph_vk_append_to_buffer(pg, BUFFER_INDEX_STAGING, &data, &size, 1,
-                                      1);
+                                      sizeof(uint32_t));
+}
+
+VkDeviceSize pgraph_vk_update_prim_buffer(PGRAPHState *pg, void *data,
+                                          VkDeviceSize size)
+{
+    return pgraph_vk_append_to_buffer(pg, BUFFER_PRIM_STAGING, &data, &size, 1,
+                                      PRIM_RECORD_WORDS * sizeof(uint32_t));
 }
 
 VkDeviceSize pgraph_vk_update_vertex_inline_buffer(PGRAPHState *pg, void **data,
@@ -39,7 +46,7 @@ VkDeviceSize pgraph_vk_update_vertex_inline_buffer(PGRAPHState *pg, void **data,
 {
     nv2a_profile_inc_counter(NV2A_PROF_GEOM_BUFFER_UPDATE_3);
     return pgraph_vk_append_to_buffer(pg, BUFFER_VERTEX_INLINE_STAGING, data,
-                                      sizes, count, 1);
+                                      sizes, count, 4);
 }
 
 void pgraph_vk_update_vertex_ram_buffer(PGRAPHState *pg, hwaddr offset,
@@ -77,34 +84,6 @@ static void update_memory_buffer(NV2AState *d, hwaddr addr, hwaddr size)
         (MemorySyncRequirement){ .addr = addr, .size = size };
 }
 
-static const VkFormat float_to_count[] = {
-    VK_FORMAT_R32_SFLOAT,
-    VK_FORMAT_R32G32_SFLOAT,
-    VK_FORMAT_R32G32B32_SFLOAT,
-    VK_FORMAT_R32G32B32A32_SFLOAT,
-};
-
-static const VkFormat ub_to_count[] = {
-    VK_FORMAT_R8_UNORM,
-    VK_FORMAT_R8G8_UNORM,
-    VK_FORMAT_R8G8B8_UNORM,
-    VK_FORMAT_R8G8B8A8_UNORM,
-};
-
-static const VkFormat s1_to_count[] = {
-    VK_FORMAT_R16_SNORM,
-    VK_FORMAT_R16G16_SNORM,
-    VK_FORMAT_R16G16B16_SNORM,
-    VK_FORMAT_R16G16B16A16_SNORM,
-};
-
-static const VkFormat s32k_to_count[] = {
-    VK_FORMAT_R16_SSCALED,
-    VK_FORMAT_R16G16_SSCALED,
-    VK_FORMAT_R16G16B16_SSCALED,
-    VK_FORMAT_R16G16B16A16_SSCALED,
-};
-
 static char const * const vertex_data_array_format_to_str[] = {
     [NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_D3D] = "UB_D3D",
     [NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_OGL] = "UB_OGL",
@@ -132,64 +111,21 @@ void pgraph_vk_bind_vertex_attributes(NV2AState *d, unsigned int min_element,
         NV2A_VK_DGROUP_BEGIN("%s (num_elements: %d)", __func__, num_elements);
     }
 
-    pg->compressed_attrs = 0;
-    pg->uniform_attrs = 0;
-    pg->swizzle_attrs = 0;
-
-    r->num_active_vertex_attribute_descriptions = 0;
-    r->num_active_vertex_binding_descriptions = 0;
+    memset(&pg->vertex_fetch, 0, sizeof(pg->vertex_fetch));
+    r->vertex_data_buffer =
+        inline_data ? BUFFER_VERTEX_INLINE : BUFFER_VERTEX_RAM;
 
     for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
         VertexAttribute *attr = &pg->vertex_attributes[i];
         NV2A_VK_DGROUP_BEGIN("[attr %02d] format=%s, count=%d, stride=%d", i,
                              vertex_data_array_format_to_str[attr->format],
                              attr->count, attr->stride);
-        r->vertex_attribute_to_description_location[i] = -1;
         if (!attr->count) {
-            pg->uniform_attrs |= 1 << i;
             NV2A_VK_DPRINTF("inline_value = {%f, %f, %f, %f}",
                             attr->inline_value[0], attr->inline_value[1],
                             attr->inline_value[2], attr->inline_value[3]);
             NV2A_VK_DGROUP_END();
             continue;
-        }
-
-        VkFormat vk_format;
-        bool needs_conversion = false;
-        bool d3d_swizzle = false;
-
-        switch (attr->format) {
-        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_D3D:
-            assert(attr->count == 4);
-            d3d_swizzle = true;
-            /* fallthru */
-        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_OGL:
-            assert(attr->count <= ARRAY_SIZE(ub_to_count));
-            vk_format = ub_to_count[attr->count - 1];
-            break;
-        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_S1:
-            assert(attr->count <= ARRAY_SIZE(s1_to_count));
-            vk_format = s1_to_count[attr->count - 1];
-            break;
-        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F:
-            assert(attr->count <= ARRAY_SIZE(float_to_count));
-            vk_format = float_to_count[attr->count - 1];
-            break;
-        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_S32K:
-            assert(attr->count <= ARRAY_SIZE(s32k_to_count));
-            vk_format = s32k_to_count[attr->count - 1];
-            break;
-        case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_CMP:
-            vk_format =
-                VK_FORMAT_R32_SINT; // VK_FORMAT_B10G11R11_UFLOAT_PACK32 ??
-            /* 3 signed, normalized components packed in 32-bits. (11,11,10) */
-            assert(attr->count == 1);
-            needs_conversion = true;
-            break;
-        default:
-            fprintf(stderr, "Unknown vertex type: 0x%x\n", attr->format);
-            assert(!"Unknown vertex type");
-            break;
         }
 
         nv2a_profile_inc_counter(NV2A_PROF_ATTR_BIND);
@@ -226,7 +162,6 @@ void pgraph_vk_bind_vertex_attributes(NV2AState *d, unsigned int min_element,
         if (!stride) {
             // Stride of 0 indicates that only the first element should be
             // used.
-            pg->uniform_attrs |= 1 << i;
             pgraph_update_inline_value(attr, last_entry);
             NV2A_VK_DPRINTF("inline_value = {%f, %f, %f, %f}",
                             attr->inline_value[0], attr->inline_value[1],
@@ -239,33 +174,10 @@ void pgraph_vk_bind_vertex_attributes(NV2AState *d, unsigned int min_element,
         last_entry += stride * provoking_element_index;
         pgraph_update_inline_value(attr, last_entry);
 
-        r->vertex_attribute_to_description_location[i] =
-            r->num_active_vertex_binding_descriptions;
-
-        r->vertex_binding_descriptions
-            [r->num_active_vertex_binding_descriptions++] =
-            (VkVertexInputBindingDescription){
-                .binding = r->vertex_attribute_to_description_location[i],
-                .stride = stride,
-                .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
-            };
-
-        r->vertex_attribute_descriptions
-            [r->num_active_vertex_attribute_descriptions++] =
-            (VkVertexInputAttributeDescription){
-                .binding = r->vertex_attribute_to_description_location[i],
-                .location = i,
-                .format = vk_format,
-            };
-
-        r->vertex_attribute_offsets[i] = attrib_data_addr;
-
-        if (needs_conversion) {
-            pg->compressed_attrs |= (1 << i);
-        }
-        if (d3d_swizzle) {
-            pg->swizzle_attrs |= (1 << i);
-        }
+        pg->vertex_fetch.format[i] = attr->format;
+        pg->vertex_fetch.count[i] = attr->count;
+        pg->vertex_fetch.offset[i] = attrib_data_addr;
+        pg->vertex_fetch.stride[i] = stride;
 
         NV2A_VK_DGROUP_END();
     }
@@ -278,40 +190,24 @@ void pgraph_vk_bind_vertex_attributes_inline(NV2AState *d)
     PGRAPHState *pg = &d->pgraph;
     PGRAPHVkState *r = pg->vk_renderer_state;
 
-    pg->compressed_attrs = 0;
-    pg->uniform_attrs = 0;
-    pg->swizzle_attrs = 0;
+    memset(&pg->vertex_fetch, 0, sizeof(pg->vertex_fetch));
+    r->vertex_data_buffer = BUFFER_VERTEX_INLINE;
 
-    r->num_active_vertex_attribute_descriptions = 0;
-    r->num_active_vertex_binding_descriptions = 0;
-
+    size_t offset = 0;
     for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
         VertexAttribute *attr = &pg->vertex_attributes[i];
-        if (attr->inline_buffer_populated) {
-            r->vertex_attribute_to_description_location[i] =
-                r->num_active_vertex_binding_descriptions;
-            r->vertex_binding_descriptions
-                [r->num_active_vertex_binding_descriptions++] =
-                (VkVertexInputBindingDescription){
-                    .binding =
-                        r->vertex_attribute_to_description_location[i],
-                    .stride = 4 * sizeof(float),
-                    .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
-                };
-            r->vertex_attribute_descriptions
-                [r->num_active_vertex_attribute_descriptions++] =
-                (VkVertexInputAttributeDescription){
-                    .binding =
-                        r->vertex_attribute_to_description_location[i],
-                    .location = i,
-                    .format = VK_FORMAT_R32G32B32A32_SFLOAT,
-                };
-            memcpy(attr->inline_value,
-                   attr->inline_buffer + (pg->inline_buffer_length - 1) * 4,
-                   sizeof(attr->inline_value));
-        } else {
-            r->vertex_attribute_to_description_location[i] = -1;
-            pg->uniform_attrs |= 1 << i;
+        if (!attr->inline_buffer_populated) {
+            continue;
         }
+
+        pg->vertex_fetch.format[i] = NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F;
+        pg->vertex_fetch.count[i] = 4;
+        pg->vertex_fetch.offset[i] = offset;
+        pg->vertex_fetch.stride[i] = 4 * sizeof(float);
+        offset += pg->inline_buffer_length * 4 * sizeof(float);
+
+        memcpy(attr->inline_value,
+               attr->inline_buffer + (pg->inline_buffer_length - 1) * 4,
+               sizeof(attr->inline_value));
     }
 }

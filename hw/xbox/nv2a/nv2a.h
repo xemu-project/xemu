@@ -23,7 +23,17 @@
 
 void nv2a_init(PCIBus *bus, int devfn, MemoryRegion *ram);
 void nv2a_context_init(void);
-int nv2a_get_framebuffer_surface(void);
+
+/*
+ * The frame being displayed, as an OpenGL texture shared with the UI's
+ * context. `texture` is 0 if there is no frame to display.
+ */
+typedef struct NV2AFramebufferSurface {
+    unsigned int texture;
+    unsigned int target; /* GL_TEXTURE_2D or GL_TEXTURE_RECTANGLE */
+} NV2AFramebufferSurface;
+
+NV2AFramebufferSurface nv2a_get_framebuffer_surface(void);
 void nv2a_release_framebuffer_surface(void);
 void nv2a_set_surface_scale_factor(unsigned int scale);
 unsigned int nv2a_get_surface_scale_factor(void);

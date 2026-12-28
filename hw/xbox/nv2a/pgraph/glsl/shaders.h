@@ -21,12 +21,10 @@
 #define HW_XBOX_NV2A_PGRAPH_GLSL_SHADERS_H
 
 #include "vsh.h"
-#include "geom.h"
 #include "psh.h"
 
 typedef struct ShaderState {
     VshState vsh;
-    GeomState geom;
     PshState psh;
 } ShaderState;
 

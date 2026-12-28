@@ -46,7 +46,7 @@ void xemu_hud_update(void);
 void xemu_hud_render(void);
 void xemu_hud_process_sdl_events(SDL_Event *event);
 void xemu_hud_should_capture_kbd_mouse(int *kbd, int *mouse);
-void xemu_hud_set_framebuffer_texture(GLuint tex, bool flip);
+void xemu_hud_set_framebuffer_texture(GLuint tex, GLenum target, bool flip);
 
 #ifdef __cplusplus
 }

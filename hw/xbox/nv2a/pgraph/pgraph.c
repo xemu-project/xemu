@@ -413,11 +413,11 @@ void pgraph_destroy(PGRAPHState *pg)
     qemu_mutex_destroy(&pg->lock);
 }
 
-int nv2a_get_framebuffer_surface(void)
+NV2AFramebufferSurface nv2a_get_framebuffer_surface(void)
 {
     NV2AState *d = g_nv2a;
     PGRAPHState *pg = &d->pgraph;
-    int s = 0;
+    NV2AFramebufferSurface s = { 0 };
 
     assert(!pg->framebuffer_in_use);
     while (true) {
@@ -436,7 +436,7 @@ int nv2a_get_framebuffer_surface(void)
     }
     qemu_mutex_unlock(&pg->renderer_lock);
 
-    if (!s) {
+    if (!s.texture) {
         nv2a_release_framebuffer_surface();
     }
 
@@ -2453,12 +2453,6 @@ DEF_METHOD_INC(NV097, SET_VERTEX_DATA_ARRAY_FORMAT)
         fprintf(stderr, "Unknown vertex type: 0x%x\n", attr->format);
         assert(!"Unknown vertex type");
         break;
-    }
-
-    if (attr->format == NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_CMP) {
-        pg->compressed_attrs |= (1 << slot);
-    } else {
-        pg->compressed_attrs &= ~(1 << slot);
     }
 }
 
