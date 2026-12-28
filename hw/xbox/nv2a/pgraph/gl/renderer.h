@@ -220,6 +220,7 @@ typedef struct PGRAPHGLState {
         GLuint fbo, vao, vbo, prog;
         GLuint display_size_loc;
         GLuint line_offset_loc;
+        GLuint start_offset_tex_y_loc;
         GLuint tex_loc;
         GLuint pvideo_tex;
         GLint pvideo_enable_loc;

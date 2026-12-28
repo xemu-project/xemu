@@ -64,12 +64,13 @@ void pgraph_gl_init_display(NV2AState *d)
         "uniform vec3 pvideo_color_key;\n"
         "uniform vec2 display_size;\n"
         "uniform float line_offset;\n"
+        "uniform float start_offset_tex_y;\n"
         "layout(location = 0) out vec4 out_Color;\n"
         "void main()\n"
         "{\n"
         "    vec2 texCoord = gl_FragCoord.xy/display_size;\n"
         "    float rel = display_size.y/textureSize(tex, 0).y/line_offset;\n"
-        "    texCoord.y = rel*(1.0f - texCoord.y);\n"
+        "    texCoord.y = rel*(1.0f - texCoord.y) + start_offset_tex_y;\n"
         "    out_Color.rgba = texture(tex, texCoord);\n"
         "    if (pvideo_enable) {\n"
         "        vec2 screenCoord = gl_FragCoord.xy - 0.5;\n"
@@ -96,6 +97,7 @@ void pgraph_gl_init_display(NV2AState *d)
     r->disp_rndr.pvideo_color_key_loc = glGetUniformLocation(r->disp_rndr.prog, "pvideo_color_key");
     r->disp_rndr.display_size_loc = glGetUniformLocation(r->disp_rndr.prog, "display_size");
     r->disp_rndr.line_offset_loc = glGetUniformLocation(r->disp_rndr.prog, "line_offset");
+    r->disp_rndr.start_offset_tex_y_loc = glGetUniformLocation(r->disp_rndr.prog, "start_offset_tex_y");
 
     glGenVertexArrays(1, &r->disp_rndr.vao);
     glBindVertexArray(r->disp_rndr.vao);
@@ -346,6 +348,14 @@ static void render_display(NV2AState *d, SurfaceBinding *surface)
     glProgramUniform1i(r->disp_rndr.prog, r->disp_rndr.tex_loc, 0);
     glUniform2f(r->disp_rndr.display_size_loc, width, height);
     glUniform1f(r->disp_rndr.line_offset_loc, line_offset);
+
+    float start_offset_tex_y = 0;
+    if (line_offset > 1) {
+        start_offset_tex_y =
+            (float)((int64_t)d->pcrtc.start - (int64_t)surface->vram_addr) /
+            surface->pitch / surface->height;
+    }
+    glUniform1f(r->disp_rndr.start_offset_tex_y_loc, start_offset_tex_y);
     render_display_pvideo_overlay(d);
 
     glViewport(0, 0, width, height);

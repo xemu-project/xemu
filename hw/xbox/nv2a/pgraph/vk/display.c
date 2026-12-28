@@ -209,6 +209,7 @@ static const char *display_frag_glsl =
     "layout(binding = 1) uniform sampler2D pvideo_tex;\n"
     "layout(push_constant, std430) uniform PushConstants {\n"
     "    float line_offset;\n"
+    "    float start_offset_tex_y;\n"
     "    vec2 display_size;\n"
     "    bool pvideo_enable;\n"
     "    vec2 pvideo_in_pos;\n"
@@ -224,6 +225,7 @@ static const char *display_frag_glsl =
     "    float rel = display_size.y/textureSize(tex, 0).y/line_offset;\n"
     "    tex_coord.y = 1 + rel*(tex_coord.y - 1);\n"
     "    tex_coord.y = 1 - tex_coord.y;\n" // GL compat
+    "    tex_coord.y += start_offset_tex_y;\n"
     "    out_Color.rgba = texture(tex, tex_coord);\n"
     "    if (pvideo_enable) {\n"
     "        vec2 screen_coord = vec2(gl_FragCoord.x, display_size.y - gl_FragCoord.y) * pvideo_scale.z;\n"
@@ -877,6 +879,14 @@ static void update_uniforms(PGRAPHState *pg, SurfaceBinding *surface)
                           1;
     int line_offset_loc = uniform_index(l, "line_offset");
     uniform1f(l, line_offset_loc, line_offset);
+
+    float start_offset_tex_y = 0;
+    if (line_offset > 1) {
+        start_offset_tex_y =
+            (float)((int64_t)d->pcrtc.start - (int64_t)surface->vram_addr) /
+            surface->pitch / surface->height;
+    }
+    uniform1f(l, uniform_index(l, "start_offset_tex_y"), start_offset_tex_y);
 
     PvideoState *pvideo = &r->display.pvideo.state;
     uniform1i(l, uniform_index(l, "pvideo_enable"), pvideo->enabled);
