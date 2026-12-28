@@ -121,29 +121,29 @@ static void pgraph_gl_process_pending(NV2AState *d)
     PGRAPHState *pg = &d->pgraph;
     PGRAPHGLState *r = pg->gl_renderer_state;
 
-    if (qatomic_read(&r->downloads_pending) ||
+    if (qatomic_read(&pg->surface_downloads_requested) ||
         qatomic_read(&r->download_dirty_surfaces_pending) ||
-        qatomic_read(&d->pgraph.sync_pending) ||
-        qatomic_read(&d->pgraph.flush_pending) ||
+        qatomic_read(&pg->sync_pending) ||
+        qatomic_read(&pg->flush_pending) ||
         qatomic_read(&r->shader_cache_writeback_pending)) {
         qemu_mutex_unlock(&d->pfifo.lock);
-        qemu_mutex_lock(&d->pgraph.lock);
-        if (qatomic_read(&r->downloads_pending)) {
+        qemu_mutex_lock(&pg->lock);
+        if (qatomic_read(&pg->surface_downloads_requested)) {
             pgraph_gl_process_pending_downloads(d);
         }
         if (qatomic_read(&r->download_dirty_surfaces_pending)) {
             pgraph_gl_download_dirty_surfaces(d);
         }
-        if (qatomic_read(&d->pgraph.sync_pending)) {
+        if (qatomic_read(&pg->sync_pending)) {
             pgraph_gl_sync(d);
         }
-        if (qatomic_read(&d->pgraph.flush_pending)) {
+        if (qatomic_read(&pg->flush_pending)) {
             pgraph_gl_flush(d);
         }
         if (qatomic_read(&r->shader_cache_writeback_pending)) {
             pgraph_gl_shader_write_cache_reload_list(&d->pgraph);
         }
-        qemu_mutex_unlock(&d->pgraph.lock);
+        qemu_mutex_unlock(&pg->lock);
         qemu_mutex_lock(&d->pfifo.lock);
     }
 }
