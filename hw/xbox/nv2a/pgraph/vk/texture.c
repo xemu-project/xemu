@@ -842,8 +842,8 @@ static void copy_surface_to_texture(PGRAPHState *pg, SurfaceBinding *surface,
         .srcSubresource.layerCount = 1,
         .dstSubresource.aspectMask = surface->host_fmt.aspect,
         .dstSubresource.layerCount = 1,
-        .extent.width = surface->width,
-        .extent.height = surface->height,
+        .extent.width = MIN(state->width, surface->width),
+        .extent.height = MIN(state->height, surface->height),
         .extent.depth = 1,
     };
     pgraph_apply_scaling_factor(pg, &region.extent.width,
@@ -890,11 +890,21 @@ static bool check_surface_to_texture_compatiblity(const SurfaceBinding *surface,
                                                   const TextureShape *shape)
 {
     if ((!surface->swizzle && surface->pitch != shape->pitch) ||
-        surface->width != shape->width ||
-        surface->height != shape->height ||
         shape->cubemap ||
         shape->levels > 1) {
         return false;
+    }
+
+    if (surface->color && !surface->swizzle) {
+        if (shape->width == 0 || shape->height == 0 ||
+            shape->width > surface->width || shape->height > surface->height) {
+            return false;
+        }
+    } else {
+        if (shape->width != surface->width ||
+            shape->height != surface->height) {
+            return false;
+        }
     }
 
     if (!surface->color) {
