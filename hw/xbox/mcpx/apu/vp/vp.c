@@ -21,6 +21,7 @@
 
 #include "hw/xbox/mcpx/apu/apu_int.h"
 #include "adpcm.h"
+#include "monitor.h"
 
 static const struct {
     hwaddr top, current, next;
@@ -1482,10 +1483,7 @@ static void voice_process(MCPXAPUState *d,
     }
 
     if (d->monitor.point == MCPX_APU_DEBUG_MON_VP) {
-        /* For VP mon, simply mix all voices together here, selecting the
-         * maximal volume used for any given mixbin as the overall volume for
-         * this voice.
-         *
+        /*
          * If the current voice belongs to a multipass sub-voice group we must
          * skip it here to avoid mixing it in twice because the sub-voices are
          * mixed into the multipass bin and that sub-mix will be mixed in here
@@ -1506,19 +1504,16 @@ static void voice_process(MCPXAPUState *d,
 
         bool debug_isolation =
             g_dbg_voice_monitor >= 0 && g_dbg_voice_monitor == v;
-        float g = 0.0f;
+        float gains[8] = { 0 };
         for (int b = 0; b < 8; b++) {
             if (bin[b] == mp_bin && !debug_isolation) {
                 continue;
             }
             float hr = 1 << d->vp.submix_headroom[bin[b]];
-            g = fmax(g, attenuate(vol[b]) / hr);
+            gains[b] = ea_value * attenuate(vol[b]) / hr;
         }
-        g *= ea_value;
-        for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
-            sample_buf[i][0] += g*samples[i][0];
-            sample_buf[i][1] += g*samples[i][1];
-        }
+        vp_monitor_mix(sample_buf, samples, channels,
+                       v < MCPX_HW_MAX_3D_VOICES, bin, gains);
     }
 }
 
