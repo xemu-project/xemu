@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -ex
 # uv tool install fonttools
 FONT_INPUT=font_awesome_6_1_1_solid.otf

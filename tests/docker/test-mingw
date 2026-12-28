@@ -1,4 +1,4 @@
-#!/bin/bash -e
+#!/usr/bin/env bash -e
 #
 # Cross compile QEMU with mingw toolchain on Linux.
 #

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 # Build script that determines the edk2 toolchain to use, invokes the edk2
 # "build" utility, and copies the built UEFI binary to the requested location.
