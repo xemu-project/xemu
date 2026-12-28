@@ -1,4 +1,4 @@
-#!/usr/bin/env bash -e
+#!/bin/bash -e
 #
 # Run the rust code checks (a.k.a. check-rust-tools-nightly)
 #

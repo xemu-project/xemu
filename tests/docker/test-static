@@ -1,4 +1,4 @@
-#!/usr/bin/env bash -e
+#!/bin/bash -e
 #
 # Compile QEMU user mode emulators as static binaries on Linux.
 #

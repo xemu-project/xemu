@@ -1,4 +1,4 @@
-#!/usr/bin/env bash -e
+#!/bin/bash -e
 #
 # Quick compiling test that everyone already does. But why not automate it?
 #
