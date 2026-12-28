@@ -141,6 +141,7 @@ static void xemu_snapshots_all_load_data(QEMUSnapshotInfo **info,
 
     if (*data) {
         for (int i = 0; i < xemu_snapshots_len; ++i) {
+            g_free((*data)[i].disc_path);
             g_free((*data)[i].xbe_title_name);
             if ((*data)[i].gl_thumbnail) {
                 glDeleteTextures(1, &((*data)[i].gl_thumbnail));
