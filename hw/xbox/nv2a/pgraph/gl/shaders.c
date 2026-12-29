@@ -297,7 +297,7 @@ void pgraph_gl_shader_write_cache_reload_list(PGRAPHState *pg)
         return;
     }
 
-    lru_visit_active(&r->shader_cache, shader_write_lru_list_entry_to_disk, lru_list);
+    lru_visit_active_lru_ordered(&r->shader_cache, shader_write_lru_list_entry_to_disk, lru_list);
     fclose(lru_list);
 
     lru_flush(&r->shader_cache);

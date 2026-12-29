@@ -22,6 +22,8 @@
 #ifndef HW_XBOX_NV2A_PGRAPH_UTIL_H
 #define HW_XBOX_NV2A_PGRAPH_UTIL_H
 
+#include "qemu/lru.h"
+
 static const float f16_max = 511.9375f;
 static const float f24_max = 1.0E30;
 
@@ -81,6 +83,19 @@ void convert_uyvy_to_rgb(const uint8_t *line, unsigned int ix,
     *r = cliptobyte((298 * c + 409 * e + 128) >> 8);
     *g = cliptobyte((298 * c - 100 * d - 208 * e + 128) >> 8);
     *b = cliptobyte((298 * c + 516 * d + 128) >> 8);
+}
+
+static inline
+void lru_visit_active_lru_ordered(Lru *lru, LruNodeVisitorFunc visitor_func,
+                                  void *opaque)
+{
+    LruNode *iter, *iter_next;
+
+    QTAILQ_FOREACH_SAFE(iter, &lru->global, next_global, iter_next) {
+        if (lru_is_node_in_use(lru, iter)) {
+            visitor_func(lru, iter, opaque);
+        }
+    }
 }
 
 #endif
