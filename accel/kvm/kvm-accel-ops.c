@@ -22,6 +22,7 @@
 #include "system/runstate.h"
 #include "system/cpus.h"
 #include "qemu/guest-random.h"
+#include "hw/boards.h"
 #include "qapi/error.h"
 
 #include <linux/kvm.h>
@@ -33,6 +34,12 @@ static void *kvm_vcpu_thread_fn(void *arg)
     int r;
 
     rcu_register_thread();
+
+    /* One thread per vCPU: only a lone vCPU gets the exclusive core. */
+    if (current_machine->smp.max_cpus == 1) {
+        /* Best effort: harmless if no core was reserved at startup. */
+        qemu_thread_use_exclusive_core();
+    }
 
     bql_lock();
     qemu_thread_get_self(cpu->thread);

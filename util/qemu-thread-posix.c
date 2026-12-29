@@ -17,6 +17,11 @@
 #include "qemu-thread-common.h"
 #include "qemu/tsan.h"
 #include "qemu/bitmap.h"
+#include "qemu/cutils.h"
+
+#ifdef __linux__
+#include <dirent.h>
+#endif
 
 #ifdef CONFIG_PTHREAD_SET_NAME_NP
 #include <pthread_np.h>
@@ -345,10 +350,79 @@ static void qemu_thread_atexit_notify(void *arg)
     notifier_list_notify(&thread_exit, NULL);
 }
 
+#if defined(CONFIG_PTHREAD_AFFINITY_NP) && defined(__linux__)
+
+/*
+ * State of the exclusive core, written once by qemu_exclusive_core_init().
+ * exclusive_others is published last and is never freed, so a non-NULL
+ * value means every other field is valid.
+ */
+static int exclusive_cpu = -1;              /* CPU claimed by the vCPU thread */
+static unsigned long exclusive_nbits;
+static unsigned long *exclusive_core;       /* the CPU plus its SMT siblings */
+static unsigned long *exclusive_others;     /* allowed CPUs outside the core */
+static int exclusive_claimed;
+
+/* True only in the thread that claimed the core. */
+static __thread bool exclusive_claimant;
+
+static inline bool exclusive_core_is_claimant(void)
+{
+    return exclusive_claimant;
+}
+
+/*
+ * Linux threads inherit their creator's affinity. Once the vCPU thread has
+ * claimed the core, every thread it creates would be pinned to that single
+ * CPU. A thread created by the claimant calls this first thing: take the
+ * core out of the inherited mask.
+ *
+ * Only threads created by the claimant do this. A thread created by anyone
+ * else inherits a mask that was already cleared at init, or one that was set
+ * on purpose (for example a ThreadContext's), and that explicit placement
+ * is left alone.
+ */
+static void exclusive_core_leave_self(void)
+{
+    QemuThread self;
+    unsigned long *cur = NULL, nbits = 0;
+
+    if (!qatomic_load_acquire(&exclusive_others)) {
+        return;
+    }
+    qemu_thread_get_self(&self);
+    if (qemu_thread_get_affinity(&self, &cur, &nbits)) {
+        return;
+    }
+    if (nbits >= exclusive_nbits &&
+        bitmap_intersects(cur, exclusive_core, exclusive_nbits)) {
+        bitmap_andnot(cur, cur, exclusive_core, exclusive_nbits);
+        if (bitmap_empty(cur, exclusive_nbits)) {
+            bitmap_copy(cur, exclusive_others, exclusive_nbits);
+        }
+        qemu_thread_set_affinity(&self, cur, exclusive_nbits);
+    }
+    g_free(cur);
+}
+
+#else
+
+static inline bool exclusive_core_is_claimant(void)
+{
+    return false;
+}
+
+static inline void exclusive_core_leave_self(void)
+{
+}
+
+#endif
+
 typedef struct {
     void *(*start_routine)(void *);
     void *arg;
     char *name;
+    bool leave_exclusive_core; /* creator was the exclusive core's claimant */
 } QemuThreadArgs;
 
 static void *qemu_thread_start(void *args)
@@ -357,6 +431,10 @@ static void *qemu_thread_start(void *args)
     void *(*start_routine)(void *) = qemu_thread_args->start_routine;
     void *arg = qemu_thread_args->arg;
     void *r;
+
+    if (qemu_thread_args->leave_exclusive_core) {
+        exclusive_core_leave_self();
+    }
 
     /* Attempt to set the threads name; note that this is for debug, so
      * we're not going to fail if we can't set it.
@@ -426,6 +504,7 @@ void qemu_thread_create(QemuThread *thread, const char *name,
     pthread_sigmask(SIG_SETMASK, &set, &oldset);
 
     qemu_thread_args = g_new0(QemuThreadArgs, 1);
+    qemu_thread_args->leave_exclusive_core = exclusive_core_is_claimant();
     qemu_thread_args->name = g_strdup(name);
     qemu_thread_args->start_routine = start_routine;
     qemu_thread_args->arg = arg;
@@ -486,7 +565,7 @@ int qemu_thread_get_affinity(QemuThread *thread, unsigned long **host_cpus,
         err = pthread_getaffinity_np(thread->thread, setsize, cpuset);
         if (err) {
             CPU_FREE(cpuset);
-            if (err != -EINVAL) {
+            if (err != EINVAL) {
                 return err;
             }
             tmpbits *= 2;
@@ -499,7 +578,7 @@ int qemu_thread_get_affinity(QemuThread *thread, unsigned long **host_cpus,
     *nbits = tmpbits;
     *host_cpus = bitmap_new(tmpbits);
     for (i = 0; i < tmpbits; i++) {
-        if (CPU_ISSET(i, cpuset)) {
+        if (CPU_ISSET_S(i, setsize, cpuset)) {
             set_bit(i, *host_cpus);
         }
     }
@@ -509,6 +588,361 @@ int qemu_thread_get_affinity(QemuThread *thread, unsigned long **host_cpus,
     return -ENOSYS;
 #endif
 }
+
+#if defined(CONFIG_PTHREAD_AFFINITY_NP) && defined(__linux__)
+
+/* Parse a sysfs cpulist such as "0-3,8" into a new bitmap, or NULL. */
+static unsigned long *read_cpulist(const char *path, unsigned long nbits)
+{
+    char buf[1024];
+    const char *s = buf;
+    unsigned long *map;
+    FILE *f = fopen(path, "r");
+
+    if (!f) {
+        return NULL;
+    }
+    if (!fgets(buf, sizeof(buf), f)) {
+        fclose(f);
+        return NULL;
+    }
+    fclose(f);
+
+    map = bitmap_new(nbits);
+    while (*s && *s != '\n') {
+        unsigned a, b;
+        int n;
+
+        if (sscanf(s, "%u-%u%n", &a, &b, &n) != 2) {
+            if (sscanf(s, "%u%n", &a, &n) != 1) {
+                break;
+            }
+            b = a;
+        }
+        for (; a <= b && a < nbits; a++) {
+            set_bit(a, map);
+        }
+        s += n;
+        if (*s == ',') {
+            s++;
+        }
+    }
+    return map;
+}
+
+/* Read one numeric attribute of a CPU from sysfs, or 0 if unavailable. */
+static unsigned long read_cpu_attr(int cpu, const char *attr)
+{
+    char path[128];
+    unsigned long value = 0;
+    FILE *f;
+
+    snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/%s", cpu, attr);
+    f = fopen(path, "r");
+    if (f) {
+        if (fscanf(f, "%lu", &value) != 1) {
+            value = 0;
+        }
+        fclose(f);
+    }
+    return value;
+}
+
+/*
+ * Size in KiB of the L3 cache this CPU uses, or 0 if unknown. Parts with
+ * asymmetric L3 (for example dual-CCD Ryzen X3D, where one CCD has 3D V-Cache)
+ * report different sizes per CCD.
+ */
+static unsigned long read_cpu_l3_kib(int cpu)
+{
+    int idx;
+
+    for (idx = 0; idx < 8; idx++) {
+        char attr[64], path[128], unit = 'K';
+        unsigned long size = 0;
+        FILE *f;
+        int n;
+
+        snprintf(attr, sizeof(attr), "cache/index%d/level", idx);
+        if (read_cpu_attr(cpu, attr) != 3) {
+            continue;
+        }
+        snprintf(path, sizeof(path),
+                 "/sys/devices/system/cpu/cpu%d/cache/index%d/size", cpu, idx);
+        f = fopen(path, "r");
+        if (!f) {
+            continue;
+        }
+        n = fscanf(f, "%lu%c", &size, &unit);
+        fclose(f);
+        if (n < 1) {
+            continue;
+        }
+        if (n == 2 && unit == 'M') {
+            size *= 1024;
+        } else if (n == 2 && unit == 'G') {
+            size *= 1024 * 1024;
+        }
+        return size;
+    }
+    return 0;
+}
+
+/* A thread's affinity as it was before we touched it. */
+typedef struct {
+    int tid;
+    cpu_set_t *orig;
+} SavedAffinity;
+
+/*
+ * Take the CPUs in @core away from every existing thread of this process.
+ * Some threads, such as call_rcu, are created before
+ * qemu_exclusive_core_init() runs.
+ *
+ * Each thread keeps whatever narrower affinity it had; only a thread left
+ * with no CPU at all is given @fallback. Threads that do not touch @core are
+ * not modified. The original mask of every thread that was modified is
+ * appended to @saved so the change can be undone.
+ */
+static int exclude_core_from_threads(const unsigned long *core,
+                                     const unsigned long *fallback,
+                                     unsigned long nbits, GArray *saved)
+{
+    const size_t setsize = CPU_ALLOC_SIZE(nbits);
+    struct dirent *de;
+    DIR *dir = opendir("/proc/self/task");
+    int ret = 0;
+
+    if (!dir) {
+        return -errno;
+    }
+
+    while ((de = readdir(dir))) {
+        SavedAffinity sa;
+        cpu_set_t *next;
+        unsigned long bit;
+        bool touches_core = false, any_left = false;
+        int err = 0;
+
+        if (qemu_strtoi(de->d_name, NULL, 10, &sa.tid) || sa.tid <= 0) {
+            continue; /* "." and ".." */
+        }
+
+        sa.orig = CPU_ALLOC(nbits);
+        g_assert(sa.orig);
+        CPU_ZERO_S(setsize, sa.orig);
+        if (sched_getaffinity(sa.tid, setsize, sa.orig)) {
+            err = errno;
+            CPU_FREE(sa.orig);
+            if (err == ESRCH) {
+                continue; /* the thread has exited */
+            }
+            ret = -err;
+            break;
+        }
+
+        next = CPU_ALLOC(nbits);
+        g_assert(next);
+        CPU_ZERO_S(setsize, next);
+        for (bit = 0; bit < nbits; bit++) {
+            if (!CPU_ISSET_S(bit, setsize, sa.orig)) {
+                continue;
+            }
+            if (test_bit(bit, core)) {
+                touches_core = true;
+            } else {
+                CPU_SET_S(bit, setsize, next);
+                any_left = true;
+            }
+        }
+        if (!touches_core) {
+            CPU_FREE(next);
+            CPU_FREE(sa.orig);
+            continue;
+        }
+        if (!any_left) {
+            for (bit = find_first_bit(fallback, nbits); bit < nbits;
+                 bit = find_next_bit(fallback, nbits, bit + 1)) {
+                CPU_SET_S(bit, setsize, next);
+            }
+        }
+
+        if (sched_setaffinity(sa.tid, setsize, next)) {
+            err = errno;
+        }
+        CPU_FREE(next);
+        if (err) {
+            CPU_FREE(sa.orig);
+            if (err == ESRCH) {
+                continue;
+            }
+            ret = -err;
+            break;
+        }
+        g_array_append_val(saved, sa); /* @saved now owns sa.orig */
+    }
+    closedir(dir);
+    return ret;
+}
+
+static void restore_threads_affinity(GArray *saved, unsigned long nbits)
+{
+    const size_t setsize = CPU_ALLOC_SIZE(nbits);
+    guint i;
+
+    for (i = 0; i < saved->len; i++) {
+        SavedAffinity *sa = &g_array_index(saved, SavedAffinity, i);
+
+        sched_setaffinity(sa->tid, setsize, sa->orig);
+    }
+}
+
+static void free_saved_affinity(GArray *saved)
+{
+    guint i;
+
+    for (i = 0; i < saved->len; i++) {
+        CPU_FREE(g_array_index(saved, SavedAffinity, i).orig);
+    }
+    g_array_free(saved, TRUE);
+}
+
+int qemu_exclusive_core_init(void)
+{
+    QemuThread self;
+    unsigned long best_capacity = 0, best_freq = 0, best_l3 = 0;
+    const char *prefer = getenv("XEMU_EXCLUSIVE_CORE_PREFER");
+    bool use_l3 = !(prefer && !strcmp(prefer, "freq"));
+    int best = -1;
+    unsigned long *allowed = NULL, *pcores, nbits = 0;
+    int cpu, ret = -ENOENT;
+
+    if (qatomic_load_acquire(&exclusive_others)) {
+        return -EALREADY;
+    }
+
+    qemu_thread_get_self(&self);
+    if (qemu_thread_get_affinity(&self, &allowed, &nbits)) {
+        return -EINVAL;
+    }
+
+    /* Only present on hybrid Intel CPUs: restrict the choice to P-cores. */
+    pcores = read_cpulist("/sys/devices/cpu_core/cpus", nbits);
+
+    /*
+     * Take the best allowed CPU: highest reported capacity (ARM big.LITTLE
+     * and similar), then largest L3 (the 3D V-Cache CCD of a dual-CCD Ryzen
+     * X3D, whose L3 is bigger than the other CCD's; everywhere else the L3 is
+     * shared by all cores and this is a tie), then highest maximum frequency.
+     * Search from the top and keep the first of equals, since low CPU numbers
+     * tend to receive the IRQs. Set XEMU_EXCLUSIVE_CORE_PREFER=freq to ignore
+     * the L3 size and pick by frequency alone.
+     */
+    for (cpu = nbits - 1; cpu >= 0; cpu--) {
+        unsigned long capacity, freq, l3;
+
+        if (!test_bit(cpu, allowed) || (pcores && !test_bit(cpu, pcores))) {
+            continue;
+        }
+        capacity = read_cpu_attr(cpu, "cpu_capacity");
+        l3 = use_l3 ? read_cpu_l3_kib(cpu) : 0;
+        freq = read_cpu_attr(cpu, "cpufreq/cpuinfo_max_freq");
+        if (best < 0 || capacity > best_capacity ||
+            (capacity == best_capacity &&
+             (l3 > best_l3 || (l3 == best_l3 && freq > best_freq)))) {
+            best = cpu;
+            best_capacity = capacity;
+            best_l3 = l3;
+            best_freq = freq;
+        }
+    }
+
+    if (best >= 0) {
+        char path[128];
+        unsigned long *siblings, *others;
+
+        snprintf(path, sizeof(path),
+                 "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list",
+                 best);
+        siblings = read_cpulist(path, nbits);
+        if (siblings) {
+            /* siblings includes best itself: the whole core goes away. */
+            others = bitmap_new(nbits);
+            bitmap_andnot(others, allowed, siblings, nbits);
+            if (bitmap_count_one(others, nbits) <
+                EXCLUSIVE_CORE_MIN_OTHER_CPUS) {
+                ret = -ENOSPC;
+            } else {
+                GArray *saved = g_array_new(FALSE, FALSE,
+                                            sizeof(SavedAffinity));
+
+                ret = exclude_core_from_threads(siblings, others, nbits,
+                                                saved);
+                if (ret) {
+                    /* Undo a partial change. */
+                    restore_threads_affinity(saved, nbits);
+                }
+                free_saved_affinity(saved);
+                if (!ret) {
+                    exclusive_cpu = best;
+                    exclusive_nbits = nbits;
+                    exclusive_core = siblings;
+                    siblings = NULL;
+                    /* Publish last: it makes everything above visible. */
+                    qatomic_store_release(&exclusive_others, others);
+                    others = NULL;
+                    fprintf(stderr, "qemu: exclusive core: CPU %d "
+                            "(L3 %lu KiB)\n", best, best_l3);
+                }
+            }
+            g_free(others);
+            g_free(siblings);
+        }
+    }
+
+    g_free(pcores);
+    g_free(allowed);
+    return ret;
+}
+
+int qemu_thread_use_exclusive_core(void)
+{
+    QemuThread self;
+    unsigned long *map;
+    int err;
+
+    if (!qatomic_load_acquire(&exclusive_others)) {
+        return -ENOENT;
+    }
+    if (qatomic_xchg(&exclusive_claimed, 1)) {
+        return -EBUSY; /* one thread only */
+    }
+    map = bitmap_new(exclusive_nbits);
+    set_bit(exclusive_cpu, map);
+    qemu_thread_get_self(&self);
+    err = qemu_thread_set_affinity(&self, map, exclusive_nbits);
+    g_free(map);
+    if (err) {
+        qatomic_set(&exclusive_claimed, 0);
+        return -abs(err);
+    }
+    exclusive_claimant = true;
+    return 0;
+}
+
+#else /* no pthread affinity or not Linux */
+
+int qemu_exclusive_core_init(void)
+{
+    return -ENOSYS;
+}
+
+int qemu_thread_use_exclusive_core(void)
+{
+    return -ENOSYS;
+}
+
+#endif
 
 void qemu_thread_get_self(QemuThread *thread)
 {
