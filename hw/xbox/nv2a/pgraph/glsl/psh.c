@@ -97,6 +97,8 @@ void pgraph_glsl_set_psh_state(PGRAPHState *pg, PshState *state)
                         NV_PGRAPH_CONTROL_0_ALPHATESTENABLE;
     state->alpha_func = (enum PshAlphaFunc)GET_MASK(
         pgraph_reg_r(pg, NV_PGRAPH_CONTROL_0), NV_PGRAPH_CONTROL_0_ALPHAFUNC);
+    state->color_space_convert = (enum PshColorSpaceConvert)GET_MASK(
+        pgraph_reg_r(pg, NV_PGRAPH_CONTROL_0), NV_PGRAPH_CONTROL_0_CSCONVERT);
 
     state->point_sprite = point_sprite_mode_enabled(pg);
 
@@ -1509,6 +1511,45 @@ static MString* psh_convert(struct PixelShader *ps)
         ps->cur_stage = 8;
         mstring_append(ps->code, "// Final Combiner\n");
         add_final_stage_code(ps, ps->final_input);
+    }
+
+    switch (ps->state->color_space_convert) {
+    case COLOR_SPACE_CONVERT_NONE:
+        break;
+    case COLOR_SPACE_CONVERT_CRYCB_TO_RGB:
+        mstring_append(
+            ps->code,
+            "// Color Space Convert (Studio-swing BT.601 YCbCr -> RGB)\n"
+            "{\n"
+            "  ivec3 csc_in = ivec3(round(clamp(fragColor.rgb, 0.0, 1.0) * 255.0));\n"
+            "  int csc_y = 149 * (csc_in.r - 16);\n"
+            "  int csc_cb = csc_in.g - 128;\n"
+            "  int csc_cr = csc_in.b - 128;\n"
+            "  ivec3 csc_rgb = ivec3(\n"
+            "      ((csc_y - 48) >> 7) + 2 * ((409 * csc_cr + 128) >> 9),\n"
+            "      ((csc_y + 80) >> 7) - 2 * ((25 * csc_cb) >> 7)\n"
+            "          - 2 * ((13 * csc_cr) >> 5),\n"
+            "      ((csc_y - 48) >> 7) + ((129 * csc_cb) >> 6));\n"
+            "  fragColor.rgb = vec3(clamp(csc_rgb, 0, 255)) / 255.0;\n"
+            "}\n");
+        break;
+    case COLOR_SPACE_CONVERT_FULL_RANGE_CRYCB_TO_RGB:
+        mstring_append(
+            ps->code,
+            "// Color Space Convert (Full-range BT.601 YCbCr -> RGB)\n"
+            "{\n"
+            "  ivec3 csc_in = ivec3(round(clamp(fragColor.rgb, 0.0, 1.0) * 255.0));\n"
+            "  int csc_cb = csc_in.g - 128;\n"
+            "  int csc_cr = csc_in.b - 128;\n"
+            "  ivec3 csc_rgb = csc_in.rrr + 2 * ivec3(\n"
+            "      (359 * csc_cr) >> 9,\n"
+            "      -((11 * csc_cb) >> 6) - ((183 * csc_cr) >> 9),\n"
+            "      (453 * csc_cb) >> 9);\n"
+            "  fragColor.rgb = vec3(clamp(csc_rgb, 0, 255)) / 255.0;\n"
+            "}\n");
+        break;
+    default:
+        break;
     }
 
     if (ps->state->alpha_test && ps->state->alpha_func != ALPHA_FUNC_ALWAYS) {

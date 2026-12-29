@@ -1155,6 +1155,13 @@ DEF_METHOD(NV097, SET_CONTROL0)
     PG_SET_MASK(NV_PGRAPH_CONTROL_0,
              NV_PGRAPH_CONTROL_0_Z_PERSPECTIVE_ENABLE,
              z_perspective);
+
+    uint32_t color_space_convert =
+        GET_MASK(parameter, NV097_SET_CONTROL0_COLOR_SPACE_CONVERT);
+    assert(color_space_convert <=
+           NV097_SET_CONTROL0_COLOR_SPACE_CONVERT_FULL_RANGE_CRYCB_TO_RGB);
+    PG_SET_MASK(NV_PGRAPH_CONTROL_0, NV_PGRAPH_CONTROL_0_CSCONVERT,
+                color_space_convert);
 }
 
 DEF_METHOD(NV097, SET_LIGHT_CONTROL)
