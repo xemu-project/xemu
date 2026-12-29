@@ -50,13 +50,13 @@ static const USBDescIface desc_iface_xbox_gamepad = {
                 .bEndpointAddress = USB_DIR_IN | GAMEPAD_IN_ENDPOINT_ID,
                 .bmAttributes = USB_ENDPOINT_XFER_INT,
                 .wMaxPacketSize = 0x20,
-                .bInterval = 4,
+                .bInterval = 1,
             },
             {
                 .bEndpointAddress = USB_DIR_OUT | GAMEPAD_OUT_ENDPOINT_ID,
                 .bmAttributes = USB_ENDPOINT_XFER_INT,
                 .wMaxPacketSize = 0x20,
-                .bInterval = 4,
+                .bInterval = 1,
             },
         },
 };
