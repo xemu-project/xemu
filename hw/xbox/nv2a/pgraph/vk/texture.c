@@ -1402,6 +1402,11 @@ static bool check_textures_dirty(PGRAPHState *pg)
         if (!r->texture_bindings[i] || pg->texture_dirty[i]) {
             return true;
         }
+
+        if (r->texture_bindings[i] == &r->dummy_texture &&
+            pgraph_is_texture_enabled(pg, i)) {
+            return true;
+        }
     }
     return false;
 }
