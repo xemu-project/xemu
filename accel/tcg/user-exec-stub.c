@@ -1,6 +1,7 @@
 #include "qemu/osdep.h"
 #include "hw/core/cpu.h"
 #include "exec/replay-core.h"
+#include "exec/helper-proto-common.h"
 #include "internal-common.h"
 
 void cpu_resume(CPUState *cpu)
@@ -49,4 +50,15 @@ bool replay_interrupt(void)
 bool replay_has_interrupt(void)
 {
     return false;
+}
+
+/*
+ * User mode emulation has no busy-wait detection: no block is translated
+ * with CF_SPIN_PROBE, so this is never called.
+ */
+
+uint32_t HELPER(spin_check_st)(CPUArchState *env, uint64_t addr,
+                               uint64_t val, uint32_t oi)
+{
+    return 1;
 }

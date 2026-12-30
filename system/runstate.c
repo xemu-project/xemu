@@ -32,6 +32,7 @@
 #include "exec/cpu-common.h"
 #include "gdbstub/syscalls.h"
 #include "hw/boards.h"
+#include "hw/core/cpu.h"
 #include "hw/resettable.h"
 #include "migration/misc.h"
 #include "migration/postcopy-ram.h"
@@ -901,6 +902,8 @@ int qemu_main_loop(void)
 
     while (!main_loop_should_exit(&status)) {
         main_loop_wait(false);
+        /* Timers and bottom halves that ran may have written guest memory. */
+        cpu_spin_notify_flush();
     }
     return status;
 }

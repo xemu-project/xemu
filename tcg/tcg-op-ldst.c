@@ -23,6 +23,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "hw/core/cpu.h"
 #include "tcg/tcg.h"
 #include "tcg/tcg-temp-internal.h"
 #include "tcg/tcg-op-common.h"
@@ -177,6 +178,41 @@ static TCGv_i64 plugin_maybe_preserve_addr(TCGTemp *addr)
     return NULL;
 }
 
+static TCGv_i64 maybe_extend_addr64(TCGTemp *addr);
+static void maybe_free_addr64(TCGv_i64 a64);
+
+/*
+ * In a CF_SPIN_PROBE block, set cpu->neg.spin_dirty before a store that
+ * would change guest memory. See cpu_spin_probe().
+ */
+static void spin_gen_check_st(TCGv_i64 val, TCGTemp *addr, MemOpIdx oi)
+{
+    tcg_target_long ofs = offsetof(CPUState, neg.spin_dirty) -
+                          sizeof(CPUState);
+    TCGv_i32 changes, dirty;
+    TCGv_i64 a64;
+
+    if (likely(!(tcg_ctx->gen_tb->cflags & CF_SPIN_PROBE))) {
+        return;
+    }
+
+    changes = tcg_temp_ebb_new_i32();
+    dirty = tcg_temp_ebb_new_i32();
+    if (val) {
+        a64 = maybe_extend_addr64(addr);
+        gen_helper_spin_check_st(changes, tcg_env, a64, val,
+                                 tcg_constant_i32(oi));
+        maybe_free_addr64(a64);
+    } else {
+        tcg_gen_movi_i32(changes, 1);
+    }
+    tcg_gen_ld8u_i32(dirty, tcg_env, ofs);
+    tcg_gen_or_i32(dirty, dirty, changes);
+    tcg_gen_st8_i32(dirty, tcg_env, ofs);
+    tcg_temp_free_i32(changes);
+    tcg_temp_free_i32(dirty);
+}
+
 #ifdef CONFIG_PLUGIN
 static void
 plugin_gen_mem_callbacks(TCGv_i64 copy_addr, TCGTemp *orig_addr, MemOpIdx oi,
@@ -313,6 +349,13 @@ static void tcg_gen_qemu_st_i32_int(TCGv_i32 val, TCGTemp *addr,
     memop = tcg_canonicalize_memop(memop, 0, 1);
     orig_oi = oi = make_memop_idx(memop, idx);
 
+    if (unlikely(tcg_ctx->gen_tb->cflags & CF_SPIN_PROBE)) {
+        TCGv_i64 val64 = tcg_temp_ebb_new_i64();
+        tcg_gen_extu_i32_i64(val64, val);
+        spin_gen_check_st(val64, addr, orig_oi);
+        tcg_temp_free_i64(val64);
+    }
+
     if ((memop & MO_BSWAP) && !tcg_target_has_memory_bswap(memop)) {
         swap = tcg_temp_ebb_new_i32();
         switch (memop & MO_SIZE) {
@@ -429,6 +472,7 @@ static void tcg_gen_qemu_st_i64_int(TCGv_i64 val, TCGTemp *addr,
     tcg_gen_req_mo(TCG_MO_LD_ST | TCG_MO_ST_ST);
     memop = tcg_canonicalize_memop(memop, 1, 1);
     orig_oi = oi = make_memop_idx(memop, idx);
+    spin_gen_check_st(val, addr, orig_oi);
 
     if ((memop & MO_BSWAP) && !tcg_target_has_memory_bswap(memop)) {
         swap = tcg_temp_ebb_new_i64();
@@ -688,6 +732,7 @@ static void tcg_gen_qemu_st_i128_int(TCGv_i128 val, TCGTemp *addr,
         memop |= MO_ATOM_NONE;
     }
     orig_oi = make_memop_idx(memop, idx);
+    spin_gen_check_st(NULL, addr, orig_oi);
 
     /* TODO: For now, force 32-bit hosts to use the helper. */
 

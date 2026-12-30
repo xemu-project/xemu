@@ -23,6 +23,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "hw/core/cpu.h"
 
 /* Define to jump the ELF file used to communicate with GDB.  */
 #undef DEBUG_JIT
@@ -2724,6 +2725,18 @@ static void tcg_gen_callN(void *func, TCGHelperInfo *info,
     if (unlikely(g_once_init_enter(HELPER_INFO_INIT(info)))) {
         init_call_layout(info);
         g_once_init_leave(HELPER_INFO_INIT(info), HELPER_INFO_INIT_VAL(info));
+    }
+
+    /*
+     * In a CF_SPIN_PROBE block, a helper that may have side effects ends
+     * any attempt to prove that the vCPU is only waiting.
+     */
+    if (unlikely(tcg_ctx->gen_tb &&
+                 (tcg_ctx->gen_tb->cflags & CF_SPIN_PROBE)) &&
+        !(info->flags & TCG_CALL_NO_SIDE_EFFECTS)) {
+        tcg_gen_st8_i32(tcg_constant_i32(1), tcg_env,
+                        offsetof(CPUState, neg.spin_dirty) -
+                        sizeof(CPUState));
     }
 
     gen_bb_epilogue();

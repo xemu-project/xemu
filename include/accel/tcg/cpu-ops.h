@@ -37,6 +37,14 @@ struct TCGCPUOps {
     bool precise_smc;
 
     /**
+     * @spin_state_size: Number of bytes at the start of CPUArchState that
+     *                   hold every piece of CPU state which translated code
+     *                   can change without calling a helper that has side
+     *                   effects. Zero disables busy-wait detection.
+     */
+    size_t spin_state_size;
+
+    /**
      * @guest_default_memory_order: default barrier that is required
      *                              for the guest memory ordering.
      */

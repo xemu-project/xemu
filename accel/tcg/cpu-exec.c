@@ -33,6 +33,8 @@
 #include "exec/translation-block.h"
 #include "tcg/tcg.h"
 #include "qemu/atomic.h"
+#include "qemu/error-report.h"
+#include "qemu/host-utils.h"
 #include "qemu/rcu.h"
 #include "exec/log.h"
 #include "qemu/main-loop.h"
@@ -47,6 +49,9 @@
 #include "tb-context.h"
 #include "tb-internal.h"
 #include "internal-common.h"
+#if defined(CONFIG_DARWIN) && !defined(CONFIG_USER_ONLY)
+#include <sys/event.h>
+#endif
 
 /* -icount align implementation. */
 
@@ -771,6 +776,435 @@ static inline bool cpu_handle_exception(CPUState *cpu, int *ret)
     return false;
 }
 
+#ifndef CONFIG_USER_ONLY
+/*
+ * Busy-wait detection
+ *
+ * A guest that waits by spinning instead of halting keeps the vCPU thread
+ * at 100% of a host core. While the wait lasts, the vCPU repeats the same
+ * computation: it comes back to the same PC with the same CPU state and
+ * has changed nothing else. Left alone it would do so forever; only an
+ * interrupt, or another thread changing memory the loop reads, can end the
+ * wait. Sleeping until one of those happens is then equivalent to letting
+ * the loop run, as seen by the guest.
+ *
+ * Detection has two stages:
+ *
+ * 1. Every time the vCPU is asked to leave the execution loop (which every
+ *    interrupt does), the start of its CPU state is compared with what it
+ *    was the last few times. A vCPU doing work is almost never caught twice
+ *    at the same PC with the same registers; a spinning one always is.
+ *    An interrupt that arrives at a PC where stage 2 found a wait before
+ *    also counts as a match.
+ *
+ * 2. A match arms a probe: the next blocks run unchained and are translated
+ *    with CF_SPIN_PROBE, which sets cpu->neg.spin_dirty when a block stores
+ *    a value to guest memory that differs from what is already there, calls
+ *    a helper that can have side effects, or accesses a device. The probe
+ *    snapshots the CPU state; if execution returns to the snapshot's PC
+ *    with an identical state, without spin_dirty, an interrupt, an exception
+ *    or a change in the pending interrupt requests in between, the vCPU is
+ *    in a fixed point and cpu_spin_wait() is called.
+ *
+ * A wait ends on a kick (interrupt, pause, queued work), when something
+ * other than the vCPU changed guest memory, or after SPIN_WAIT_MS. The loop
+ * then runs one more iteration under the probe before it may wait again, so
+ * its exit condition is evaluated after every wake-up.
+ *
+ * Changes to guest memory are reported in two ways. A write made through
+ * the memory API calls cpu_spin_notify_later(), which keeps a vCPU that has
+ * not slept yet from sleeping on what it read before; the thread that runs
+ * the main loop then wakes a sleeping vCPU once per iteration with
+ * cpu_spin_notify_flush(). Many writes cost one wake-up that way, and
+ * devices need no code of their own. A device thread that writes guest
+ * memory through a host pointer, or that cannot wait for the main loop,
+ * calls cpu_spin_notify(), which wakes at once. A change nobody reports is
+ * seen when the wait times out.
+ *
+ * Nothing is added to the guest-visible or migrated state.
+ *
+ * Two properties of the accelerator exist for testing:
+ *
+ * x-spin-notify=off drops the reports of changed memory, so that every wait
+ * which is not ended by a kick ends on its timeout. With it, a guest test
+ * shows what a missing report costs, and that nothing but time is lost.
+ *
+ * x-spin-check=on finds waits but does not sleep through them: the loop
+ * keeps running, and when it is left, the vCPU checks that something
+ * happened which would have ended the sleep (a kick, an interrupt, a
+ * report). If nothing did, either a device changed memory without a
+ * report or the loop was not a wait at all, and with the sleep it would
+ * have gone on only at the timeout. Such waits are reported with
+ * warn_report().
+ */
+#define SPIN_HISTORY    4       /* Exit states remembered by stage 1 */
+#define SPIN_KNOWN      16      /* PCs of detected waits remembered */
+#define SPIN_PREFIX     64      /* Bytes of CPUArchState stage 1 compares */
+#define SPIN_BUDGET     1024    /* Blocks a probe may run before giving up */
+#define SPIN_MAX_PERIOD 64      /* Longest loop, in blocks, a probe finds */
+#define SPIN_COOLDOWN   16      /* Stage 1 matches ignored after a failure */
+#define SPIN_COOLDOWN_MAX 256   /* The same, after many failures in a row */
+#define SPIN_WAIT_MS    1       /* Longest single wait */
+#define SPIN_CHECK_GRACE_NS 50000  /* For x-spin-check, see below */
+
+typedef struct CPUSpinState {
+    uint8_t history[SPIN_HISTORY][SPIN_PREFIX];
+    unsigned history_next;
+    vaddr known[SPIN_KNOWN];
+    unsigned known_count;
+    unsigned known_next;
+    unsigned cooldown;
+    unsigned backoff;
+    bool have_snapshot;
+    bool confirmed;
+    unsigned steps;
+    vaddr pc;
+    uint32_t interrupt_request;
+    unsigned notify_seq;
+    uint8_t *snapshot;
+    /*
+     * For x-spin-check: kicks and interrupts counted, the iterations of the
+     * current wait, and the two counters as they were at the snapshot or
+     * match before the last one [0] and at the last one [1].
+     */
+    unsigned events;
+    unsigned check_iterations;
+    unsigned check_events[2];
+    unsigned check_seq[2];
+} CPUSpinState;
+
+/* Set from the accelerator's properties before CPUs exist. */
+bool tcg_spin_detect;
+bool tcg_spin_check;
+bool tcg_spin_notify = true;
+
+static QemuMutex spin_lock;
+static QemuCond spin_cond;
+static int spin_waiters;
+static unsigned spin_notify_seq;
+static bool spin_wake_pending;
+#ifdef CONFIG_DARWIN
+/*
+ * macOS coalesces the timeout of a wait on a condition variable, as it
+ * does for its other sleeps: a wait of 1 ms lasts 1.5 ms. A kqueue timer
+ * marked critical is exempt, so the vCPU waits on a kqueue there, and a
+ * user event ends the wait early. A user event stays triggered until a
+ * wait returns it, so a wake-up cannot be lost; one that comes too late
+ * for its wait ends the next one at once, which costs one iteration of
+ * the guest's loop. It is returned to one waiter only: with more than one
+ * vCPU waiting, the others would sleep on until their timers expire.
+ */
+static int spin_kq = -1;
+
+static bool cpu_spin_init_kq(Error **errp)
+{
+    struct kevent ev;
+
+    EV_SET(&ev, 0, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
+    spin_kq = kqueue();
+    if (spin_kq < 0 || kevent(spin_kq, &ev, 1, NULL, 0, NULL) < 0) {
+        error_setg_errno(errp, errno, "kqueue for busy-wait detection");
+        return false;
+    }
+    qemu_set_cloexec(spin_kq);
+    return true;
+}
+#endif
+
+static void cpu_spin_wake(void)
+{
+    /* Pairs with the barrier in cpu_spin_wait(). */
+    smp_mb();
+    if (qatomic_read(&spin_waiters)) {
+#ifdef CONFIG_DARWIN
+        struct kevent ev;
+
+        EV_SET(&ev, 0, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+        kevent(spin_kq, &ev, 1, NULL, 0, NULL);
+#else
+        qemu_mutex_lock(&spin_lock);
+        qemu_cond_broadcast(&spin_cond);
+        qemu_mutex_unlock(&spin_lock);
+#endif
+    }
+}
+
+/*
+ * To be called by a thread other than the vCPU's after it changed state
+ * that a guest may be polling (guest memory, in particular) without
+ * raising an interrupt. The rule for device code is with the declaration,
+ * in include/hw/core/cpu.h. Without the call the change is seen when the
+ * wait times out, at most SPIN_WAIT_MS later.
+ */
+void cpu_spin_notify(void)
+{
+    if (unlikely(!tcg_spin_notify)) {
+        return;
+    }
+    qatomic_inc(&spin_notify_seq);
+    cpu_spin_wake();
+}
+
+/*
+ * As cpu_spin_notify(), but a vCPU that is asleep already is woken by the
+ * next cpu_spin_notify_flush() instead of now. The sequence number is
+ * advanced before the flag is set, so whoever finds the flag set wakes a
+ * vCPU that can no longer miss the change.
+ */
+void cpu_spin_notify_later(void)
+{
+    if (unlikely(!tcg_spin_notify)) {
+        return;
+    }
+    qatomic_inc(&spin_notify_seq);
+    if (!qatomic_read(&spin_wake_pending)) {
+        qatomic_set(&spin_wake_pending, true);
+    }
+}
+
+void cpu_spin_notify_flush(void)
+{
+    if (qatomic_read(&spin_wake_pending) &&
+        qatomic_xchg(&spin_wake_pending, false)) {
+        cpu_spin_wake();
+    }
+}
+
+/*
+ * The sequence number to compare with before sleeping: any change to guest
+ * memory that the guest code run after this call does not see has a number
+ * after it. The barrier is what makes that true. The guest's loads follow
+ * this one closely, and without it a host that may reorder loads (Arm) can
+ * satisfy a guest load first, let a write and its notification pass, and
+ * only then read the number: the vCPU would hold the old data and the new
+ * number, and sleep until its timeout.
+ */
+static unsigned cpu_spin_sample_seq(void)
+{
+    unsigned seq = qatomic_read(&spin_notify_seq);
+
+    /* Complete the load above before any load of the guest's. */
+    smp_rmb();
+    return seq;
+}
+
+static void cpu_spin_wait(CPUState *cpu)
+{
+    CPUSpinState *sp = cpu->spin;
+
+    qemu_mutex_lock(&spin_lock);
+    qatomic_set(&spin_waiters, spin_waiters + 1);
+    /* Pairs with the barrier in cpu_spin_wake(). */
+    smp_mb();
+    if (!cpu_loop_exit_requested(cpu) &&
+        qatomic_read(&spin_notify_seq) == sp->notify_seq) {
+#ifdef CONFIG_DARWIN
+        struct kevent ev[2];
+
+        EV_SET(&ev[0], cpu->cpu_index, EVFILT_TIMER, EV_ADD | EV_ONESHOT,
+               NOTE_NSECONDS | NOTE_CRITICAL, SPIN_WAIT_MS * SCALE_MS, NULL);
+        qemu_mutex_unlock(&spin_lock);
+        kevent(spin_kq, ev, 1, ev, 2, NULL);
+        qemu_mutex_lock(&spin_lock);
+#else
+        qemu_cond_timedwait(&spin_cond, &spin_lock, SPIN_WAIT_MS);
+#endif
+    }
+    qatomic_set(&spin_waiters, spin_waiters - 1);
+    qemu_mutex_unlock(&spin_lock);
+    sp->notify_seq = cpu_spin_sample_seq();
+}
+
+static void cpu_spin_arm(CPUState *cpu)
+{
+    CPUSpinState *sp = cpu->spin;
+
+    if (sp->cooldown) {
+        sp->cooldown--;
+    } else if (!icount_enabled() && !cpu->singlestep_enabled &&
+               replay_mode == REPLAY_MODE_NONE) {
+        sp->have_snapshot = false;
+        sp->confirmed = false;
+        sp->check_iterations = 0;
+        cpu->spin_budget = SPIN_BUDGET;
+    }
+}
+
+/* Stage 1: called with the CPU state as it is on leaving cpu_exec(). */
+static void cpu_spin_note_exit(CPUState *cpu)
+{
+    CPUSpinState *sp = cpu->spin;
+    const void *env = cpu_env(cpu);
+
+    if (!sp) {
+        return;
+    }
+    sp->events++;
+    if (cpu->spin_budget) {
+        return;
+    }
+    for (int i = 0; i < SPIN_HISTORY; i++) {
+        if (!memcmp(sp->history[i], env, SPIN_PREFIX)) {
+            cpu_spin_arm(cpu);
+            return;
+        }
+    }
+    memcpy(sp->history[sp->history_next], env, SPIN_PREFIX);
+    sp->history_next = (sp->history_next + 1) % SPIN_HISTORY;
+}
+
+/*
+ * Stage 1: called before an interrupt is delivered, if it is. A request
+ * that the guest keeps masked brings us here before every block.
+ */
+static void cpu_spin_note_interrupt(CPUState *cpu)
+{
+    CPUSpinState *sp = cpu->spin;
+    vaddr pc;
+
+    if (!sp || cpu->spin_budget) {
+        return;
+    }
+    pc = cpu->cc->get_pc(cpu);
+    for (int i = 0; i < sp->known_count; i++) {
+        if (sp->known[i] == pc) {
+            cpu_spin_arm(cpu);
+            return;
+        }
+    }
+}
+
+/* An interrupt was delivered: the guest is not where the probe left it. */
+static void cpu_spin_note_delivery(CPUState *cpu)
+{
+    cpu->neg.spin_dirty = true;
+    if (cpu->spin) {
+        cpu->spin->events++;
+    }
+}
+
+/*
+ * x-spin-check: the loop of a wait that was not slept through has been
+ * left. What it read differently was written after the match before the
+ * last one, when check_events[0] and check_seq[0] were taken. If neither
+ * counter has moved since, nothing would have ended the sleep.
+ *
+ * A device writes first and reports after, and a vCPU that is running,
+ * unlike one that would have to be woken, can get here in between. So a
+ * report that comes within SPIN_CHECK_GRACE_NS counts.
+ */
+static void cpu_spin_check_end(CPUState *cpu)
+{
+    CPUSpinState *sp = cpu->spin;
+    static unsigned count;
+    unsigned seq;
+
+    /* The guest's loads come before this one; see cpu_spin_sample_seq(). */
+    smp_rmb();
+    seq = qatomic_read(&spin_notify_seq);
+    if (sp->check_events[0] == sp->events && sp->check_seq[0] == seq) {
+        int64_t deadline = get_clock() + SPIN_CHECK_GRACE_NS;
+
+        while (qatomic_read(&spin_notify_seq) == seq) {
+            if (get_clock() >= deadline) {
+                if (is_power_of_2(++count)) {
+                    warn_report("spin-check: wait at pc 0x%" VADDR_PRIx
+                                " ended with no wake-up after %u iterations"
+                                " (%u such waits so far)",
+                                sp->pc, sp->check_iterations, count);
+                }
+                break;
+            }
+        }
+    }
+    sp->check_iterations = 0;
+}
+
+/*
+ * Stage 2: called before each block while cpu->spin_budget is not zero.
+ * Returns the cflags to add for the block about to run.
+ */
+static uint32_t cpu_spin_probe(CPUState *cpu, vaddr pc)
+{
+    CPUSpinState *sp = cpu->spin;
+    size_t size = cpu->cc->tcg_ops->spin_state_size;
+    void *env = cpu_env(cpu);
+    uint32_t irq = qatomic_read(&cpu->interrupt_request);
+    bool match;
+
+    if (irq != sp->interrupt_request) {
+        sp->events++;
+    }
+    if (cpu->neg.spin_dirty || irq != sp->interrupt_request) {
+        cpu->neg.spin_dirty = false;
+        sp->have_snapshot = false;
+    }
+    match = sp->have_snapshot && pc == sp->pc &&
+            !memcmp(env, sp->snapshot, size);
+
+    if (unlikely(sp->check_iterations) && !match &&
+        (!sp->have_snapshot || pc == sp->pc ||
+         sp->steps >= SPIN_MAX_PERIOD)) {
+        cpu_spin_check_end(cpu);
+    }
+
+    if (match) {
+        if (!sp->confirmed) {
+            int i;
+
+            for (i = 0; i < sp->known_count; i++) {
+                if (sp->known[i] == pc) {
+                    break;
+                }
+            }
+            if (i == sp->known_count) {
+                sp->known[sp->known_next] = pc;
+                sp->known_next = (sp->known_next + 1) % SPIN_KNOWN;
+                sp->known_count = MIN(sp->known_count + 1, SPIN_KNOWN);
+            }
+        }
+        if (unlikely(tcg_spin_check)) {
+            sp->check_iterations++;
+            sp->check_events[0] = sp->check_events[1];
+            sp->check_events[1] = sp->events;
+            sp->check_seq[0] = sp->check_seq[1];
+            sp->check_seq[1] = cpu_spin_sample_seq();
+        } else {
+            cpu_spin_wait(cpu);
+        }
+        cpu->spin_budget = SPIN_BUDGET;
+        sp->confirmed = true;
+        sp->backoff = SPIN_COOLDOWN;
+        sp->steps = 0;
+    } else if (!sp->have_snapshot || sp->steps >= SPIN_MAX_PERIOD) {
+        memcpy(sp->snapshot, env, size);
+        sp->pc = pc;
+        sp->interrupt_request = irq;
+        sp->notify_seq = cpu_spin_sample_seq();
+        sp->check_events[1] = sp->events;
+        sp->check_seq[1] = sp->notify_seq;
+        sp->steps = 0;
+        sp->have_snapshot = true;
+    }
+    sp->steps++;
+
+    if (--cpu->spin_budget == 0) {
+        if (!sp->confirmed) {
+            /*
+             * A probe slows down the blocks it watches. Where stage 1 keeps
+             * matching and no wait is found (a guest that is busy, or that
+             * waits in a way a probe cannot confirm), try less and less
+             * often.
+             */
+            sp->cooldown = sp->backoff;
+            sp->backoff = MIN(sp->backoff * 2, SPIN_COOLDOWN_MAX);
+        }
+        return 0;
+    }
+    return CF_SPIN_PROBE | CF_NO_GOTO_TB | CF_NO_GOTO_PTR;
+}
+#endif /* !CONFIG_USER_ONLY */
+
 void tcg_kick_vcpu_thread(CPUState *cpu)
 {
 #ifndef CONFIG_USER_ONLY
@@ -785,6 +1219,9 @@ void tcg_kick_vcpu_thread(CPUState *cpu)
 
     /* Ensure cpu_exec will see the exit request after TCG has exited.  */
     qatomic_store_release(&cpu->neg.icount_decr.u16.high, -1);
+#ifndef CONFIG_USER_ONLY
+    cpu_spin_wake();
+#endif
 }
 
 static inline bool icount_exit_request(CPUState *cpu)
@@ -860,7 +1297,9 @@ static inline bool cpu_handle_interrupt(CPUState *cpu,
              * True when it is, and we should restart on a new TB,
              * and via longjmp via cpu_loop_exit.
              */
+            cpu_spin_note_interrupt(cpu);
             if (tcg_ops->cpu_exec_interrupt(cpu, interrupt_request)) {
+                cpu_spin_note_delivery(cpu);
                 if (!tcg_ops->need_replay_interrupt ||
                     tcg_ops->need_replay_interrupt(interrupt_request)) {
                     replay_interrupt();
@@ -917,6 +1356,8 @@ static inline void cpu_loop_exec_tb(CPUState *cpu, TranslationBlock *tb,
     }
 
     *last_tb = NULL;
+    /* The TB did not run: this is not an iteration of a guest loop. */
+    cpu->neg.spin_dirty = true;
     if (cpu_loop_exit_requested(cpu)) {
         /* Something asked us to stop executing chained TBs; just
          * continue round the main loop. Whatever requested the exit
@@ -977,8 +1418,29 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
              */
             if (s.cflags == -1) {
                 s.cflags = curr_cflags(cpu);
+#ifndef CONFIG_USER_ONLY
+                if (unlikely(cpu->spin_budget)) {
+                    s.cflags |= cpu_spin_probe(cpu, s.pc);
+                    last_tb = NULL;
+                }
+#endif
             } else {
                 cpu->cflags_next_tb = -1;
+#ifndef CONFIG_USER_ONLY
+                if (unlikely(cpu->spin_budget)) {
+                    /*
+                     * A probe is running, and this block was requested
+                     * with exact cflags: an instruction that accesses a
+                     * device being run again on its own, for instance.
+                     * The probe does not check it, so it counts as having
+                     * side effects. It must return here when it is done,
+                     * or the blocks after it would run chained and the
+                     * probe would not see them.
+                     */
+                    cpu->neg.spin_dirty = true;
+                    s.cflags |= CF_NO_GOTO_TB | CF_NO_GOTO_PTR;
+                }
+#endif
             }
 
             if (check_for_breakpoints(cpu, s.pc, &s.cflags)) {
@@ -1036,6 +1498,8 @@ static int cpu_exec_setjmp(CPUState *cpu, SyncClocks *sc)
     if (unlikely(sigsetjmp(cpu->jmp_env, 0) != 0)) {
         cpu_exec_longjmp_cleanup(cpu);
     }
+    /* Entering the loop, or re-entering it after an exception. */
+    cpu->neg.spin_dirty = true;
 
     return cpu_exec_loop(cpu, sc);
 }
@@ -1064,6 +1528,9 @@ int cpu_exec(CPUState *cpu)
     init_delay_params(&sc, cpu);
 
     ret = cpu_exec_setjmp(cpu, &sc);
+#ifndef CONFIG_USER_ONLY
+    cpu_spin_note_exit(cpu);
+#endif
 
     cpu_exec_exit(cpu);
     return ret;
@@ -1092,6 +1559,21 @@ bool tcg_exec_realizefn(CPUState *cpu, Error **errp)
     cpu->tb_jmp_cache = g_new0(CPUJumpCache, 1);
     tlb_init(cpu);
 #ifndef CONFIG_USER_ONLY
+    if (!spin_cond.initialized) {
+        qemu_mutex_init(&spin_lock);
+        qemu_cond_init(&spin_cond);
+#ifdef CONFIG_DARWIN
+        if (!cpu_spin_init_kq(errp)) {
+            return false;
+        }
+#endif
+    }
+    if (tcg_spin_detect &&
+        cpu->cc->tcg_ops->spin_state_size >= SPIN_PREFIX) {
+        cpu->spin = g_new0(CPUSpinState, 1);
+        cpu->spin->backoff = SPIN_COOLDOWN;
+        cpu->spin->snapshot = g_malloc(cpu->cc->tcg_ops->spin_state_size);
+    }
     tcg_iommu_init_notifier_list(cpu);
 #endif /* !CONFIG_USER_ONLY */
     /* qemu_plugin_vcpu_init_hook delayed until cpu_index assigned. */
@@ -1104,6 +1586,11 @@ void tcg_exec_unrealizefn(CPUState *cpu)
 {
 #ifndef CONFIG_USER_ONLY
     tcg_iommu_free_notifier_list(cpu);
+    if (cpu->spin) {
+        g_free(cpu->spin->snapshot);
+        g_free(cpu->spin);
+        cpu->spin = NULL;
+    }
 #endif /* !CONFIG_USER_ONLY */
 
     tlb_destroy(cpu);

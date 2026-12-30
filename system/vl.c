@@ -3101,6 +3101,15 @@ void qemu_init(int argc, char **argv)
     fake_argv[fake_argc++] = strdup("-device");
     fake_argv[fake_argc++] = strdup("usb-hub,port=1,ports=4");
 
+    /*
+     * A default for the accelerator's property, not an -accel option: of
+     * two -accel options only the first is used, so one added here would
+     * make another given on the command line ineffective.
+     */
+    object_register_sugar_prop(ACCEL_CLASS_NAME("tcg"), "spin-detect",
+                               g_config.perf.spin_detection ? "on" : "off",
+                               false);
+
     for (int i = 1; i < argc; i++) {
         if (argv[i] != NULL) {
             fake_argv[fake_argc++] = argv[i];

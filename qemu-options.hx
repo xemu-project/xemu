@@ -231,6 +231,7 @@ DEF("accel", HAS_ARG, QEMU_OPTION_accel,
     "                kernel-irqchip=on|off|split controls accelerated irqchip support (default=on)\n"
     "                kvm-shadow-mem=size of KVM shadow MMU in bytes\n"
     "                one-insn-per-tb=on|off (one guest instruction per TCG translation block)\n"
+    "                spin-detect=on|off (sleep the TCG vCPU while the guest busy-waits, default=on)\n"
     "                split-wx=on|off (enable TCG split w^x mapping)\n"
     "                tb-size=n (TCG translation block cache size)\n"
     "                dirty-ring-size=n (KVM dirty ring GFN count, default 0)\n"
@@ -266,6 +267,15 @@ SRST
         each translation block. This slows down emulation a lot, but
         can be useful in some situations, such as when trying to analyse
         the logs produced by the ``-d`` option.
+
+    ``spin-detect=on|off``
+        Makes the TCG accelerator detect a guest that waits by running a
+        loop which reads nothing but memory, and lets the vCPU thread
+        sleep until an interrupt or a write to guest memory by a device
+        can end the wait, instead of running the loop. This lowers host
+        CPU use for guests that never halt. Only for machines with one
+        CPU. The default is on, unless ``perf.spin_detection`` is false
+        in xemu's configuration file.
 
     ``split-wx=on|off``
         Controls the use of split w^x mapping for the TCG code generation
