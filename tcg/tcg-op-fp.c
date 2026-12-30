@@ -225,3 +225,9 @@ void tcg_gen_sub_f64(TCGv_f64 ret, TCGv_f64 arg1, TCGv_f64 arg2)
     tcg_gen_op3(INDEX_op_sub_f64, TCG_TYPE_F64,
                 tcgv_f64_arg(ret), tcgv_f64_arg(arg1), tcgv_f64_arg(arg2));
 }
+
+void tcg_gen_fp_arith_s(TCGv_f64 ret, TCGv_f64 arg1, TCGv_f64 arg2, int op)
+{
+    tcg_gen_op4(INDEX_op_fp_arith_s, TCG_TYPE_F64,
+                tcgv_f64_arg(ret), tcgv_f64_arg(arg1), tcgv_f64_arg(arg2), op);
+}
