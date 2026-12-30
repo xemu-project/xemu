@@ -171,6 +171,7 @@ typedef enum X86Seg {
 #define HF_UMIP_SHIFT       27 /* CR4.UMIP */
 #define HF_AVX_EN_SHIFT     28 /* AVX Enabled (CR4+XCR0) */
 #define HF_FPU_PC_SHIFT     29 /* FPU Precision Control */
+#define HF_FPU_RC_SHIFT     30 /* FPU Rounding Control is not nearest */
 
 #define HF_CPL_MASK          (3 << HF_CPL_SHIFT)
 #define HF_INHIBIT_IRQ_MASK  (1 << HF_INHIBIT_IRQ_SHIFT)
@@ -199,6 +200,7 @@ typedef enum X86Seg {
 #define HF_UMIP_MASK         (1 << HF_UMIP_SHIFT)
 #define HF_AVX_EN_MASK       (1 << HF_AVX_EN_SHIFT)
 #define HF_FPU_PC_MASK       (1 << HF_FPU_PC_SHIFT)
+#define HF_FPU_RC_MASK       (1 << HF_FPU_RC_SHIFT)
 
 /* hflags2 */
 
@@ -2822,6 +2824,10 @@ static inline void cpu_set_fpuc(CPUX86State *env, uint16_t fpuc)
      */
     env->hflags &= ~HF_FPU_PC_MASK;
     env->hflags |= ((env->fpuc >> 9) & 1) << HF_FPU_PC_SHIFT;
+
+    /* Not every host can follow the rounding mode with hard floats. */
+    env->hflags &= ~HF_FPU_RC_MASK;
+    env->hflags |= ((env->fpuc >> 10) & 3 ? HF_FPU_RC_MASK : 0);
 }
 
 /* svm_helper.c */

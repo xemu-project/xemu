@@ -54,5 +54,12 @@
 #ifndef TCG_TARGET_HAS_fpu
 #define TCG_TARGET_HAS_fpu              0
 #endif
+/* Parts of the floating point opcode set that a backend may leave out. */
+#ifndef TCG_TARGET_HAS_flcr
+#define TCG_TARGET_HAS_flcr             TCG_TARGET_HAS_fpu
+#endif
+#ifndef TCG_TARGET_HAS_fsincos
+#define TCG_TARGET_HAS_fsincos          TCG_TARGET_HAS_fpu
+#endif
 
 #endif
