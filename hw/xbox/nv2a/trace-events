@@ -4,6 +4,8 @@
 nv2a_reg_read(const char *block, uint32_t addr, unsigned int size, uint64_t val) "%s addr 0x%"PRIx32" size %d val 0x%"PRIx64
 nv2a_reg_write(const char *block, uint32_t addr, unsigned int size, uint64_t val) "%s addr 0x%"PRIx32" size %d val 0x%"PRIx64
 nv2a_irq(uint32_t pending) "%08"PRIx32
+nv2a_vblank_interval(uint32_t pixel_clock_hz, uint32_t htotal, uint32_t vtotal, bool interlaced, uint64_t interval_ns) "pixel clock %"PRIu32" Hz htotal %"PRIu32" vtotal %"PRIu32" interlaced %d: vblank interval %"PRIu64" ns"
+nv2a_vblank_interval_unprogrammed(uint32_t pixel_clock_hz, uint32_t htotal, uint32_t vtotal) "pixel clock %"PRIu32" Hz htotal %"PRIu32" vtotal %"PRIu32": timing not programmed, vblank interval unchanged"
 nv2a_dma_map(uint32_t obj_address, uint32_t dma_class, uint32_t dma_target, uint32_t dma_addr, uint32_t dma_limit) "obj 0x%08"PRIx32" class 0x%08"PRIx32" target 0x%08"PRIx32" addr 0x%08"PRIx32" limit 0x%08"PRIx32
 
 # pgraph.c
