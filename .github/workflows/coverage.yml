@@ -1,0 +1,157 @@
+name: Coverage
+
+on:
+  workflow_call:
+
+# The caller has to grant these too. id-token is for the upload to Codecov,
+# which authenticates with OIDC.
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  coverage:
+    name: Collect test coverage
+    runs-on: ubuntu-24.04
+    env:
+      CCACHE_DIR: /tmp/xemu-ccache
+      CCACHE_MAXSIZE: 512M
+      ROSWELL_DIR: ${{ github.workspace }}/build/roswell
+    steps:
+    - name: Clone tree
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+    - name: Initialize compiler cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4
+      with:
+        path: ${{ env.CCACHE_DIR }}
+        key: cache-${{ runner.os }}-x86_64-coverage-${{ github.sha }}
+        restore-keys: cache-${{ runner.os }}-x86_64-coverage-
+    - name: Install dependencies
+      run: |
+        sudo apt-get -qy update
+        sudo apt-get -qy build-dep .
+        sudo apt-get -qy install --no-install-recommends \
+          ccache xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl1
+    - name: Setup ccache
+      run: |
+        echo "PATH=/usr/lib/ccache:$PATH" >> "$GITHUB_ENV"
+        mkdir -p "$CCACHE_DIR"
+        ccache -z
+    - name: Compile
+      run: |
+        # A checkout leaves file times in no particular order. Keep make from
+        # regenerating this file should meson_options.txt end up newer.
+        touch scripts/meson-buildoptions.sh
+        # xemu runs guest code, devices and the UI on separate threads. Have
+        # them update the counters atomically, or racing increments are lost
+        # and gcov derives negative branch counts from what is left.
+        CFLAGS="-fprofile-update=atomic" \
+          ./build.sh --enable-gcov --disable-debug-info
+        # Discard counters of tools that ran as part of the build
+        find build -name '*.gcda' -delete
+    - name: Report ccache stats
+      run: ccache -s
+    # QEMU's unit tests (make check-unit) are left out. They do not pass in a
+    # build with -DXBOX=1, as build.sh makes: test-char fails an assertion.
+    # CI runs them in a build of their own, see build-tests.yml.
+    - name: Run Xbox tests
+      run: make -j"$(nproc)" check-xbox
+    # Not before the build, which relies on the system Python packages
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.12'
+    - name: Install gcovr and Roswell tests
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        mkdir -p "$ROSWELL_DIR/private"
+        gh release download --repo xemu-project/xemu-test \
+          --pattern 'xemutest-*.whl' --dir "$ROSWELL_DIR"
+        gh release download --repo mborgerson/roswell \
+          --pattern '*flash.bin' --output "$ROSWELL_DIR/private/bios.bin"
+        pip install gcovr==8.9 "$ROSWELL_DIR"/xemutest-*.whl
+    - name: Run Roswell tests
+      env:
+        LIBGL_ALWAYS_SOFTWARE: "1"
+        MESA_LOADER_DRIVER_OVERRIDE: "llvmpipe"
+        SDL_AUDIODRIVER: "dummy"
+      run: |
+        # Test results are reported by the Roswell tests workflow. Here the
+        # tests only exercise the instrumented build, so GITHUB_ACTIONS is
+        # unset to keep xemutest from reporting them a second time.
+        counters() {
+          find "$GITHUB_WORKSPACE/build" -name '*.gcda' -exec cat {} + | cksum
+        }
+        cd "$ROSWELL_DIR"
+        for fpu in hard soft; do
+          args=()
+          if [[ $fpu == soft ]]; then
+            args+=(--no-hard-fpu)
+          fi
+          before=$(counters)
+          env -u GITHUB_ACTIONS \
+            xvfb-run -s "-screen 0 640x480x24" \
+              python -m xemutest \
+                  --no-mcpx \
+                  --sysram 128 \
+                  -v \
+                  "${args[@]}" \
+                  "$GITHUB_WORKSPACE/dist/xemu" \
+                  private \
+                  results-$fpu \
+            2>&1 | tee roswell-$fpu.log || true
+
+          # Counters are only written when xemu exits by itself, as it does
+          # at the end of a test. xemu killed on timeout, or crashing, leaves
+          # none behind.
+          if [[ $(counters) == "$before" ]]; then
+            echo "::error::xemu wrote no coverage data in the Roswell tests ($fpu FPU)"
+            exit 1
+          fi
+          lost=$(grep -c -e 'Timeout exceeded' -e 'xemu exited with code -' roswell-$fpu.log || true)
+          if [[ $lost != 0 ]]; then
+            echo "::warning::Coverage of $lost xemu run(s) in the Roswell tests ($fpu FPU) was lost because xemu timed out or crashed"
+          fi
+        done
+    - name: Generate coverage report
+      run: |
+        mkdir -p coverage/html
+        cp "$ROSWELL_DIR"/roswell-*.log coverage
+        # The hit count threshold is disabled because gcovr takes counts of
+        # 2^32 and above, which hot loops of an emulator may reach, for errors.
+        gcovr --root . build \
+          --exclude build/ \
+          --exclude subprojects/ \
+          --exclude tests/ \
+          --exclude '(.+/)?thirdparty/' \
+          --exclude '(.+/)?trace-events' \
+          --exclude-unreachable-branches \
+          --exclude-throw-branches \
+          --merge-mode-functions separate \
+          --gcov-ignore-errors no_working_dir_found \
+          --gcov-ignore-parse-errors negative_hits.warn_once_per_file \
+          --gcov-suspicious-hits-threshold 0 \
+          -j "$(nproc)" \
+          --json coverage/coverage.json \
+          --cobertura coverage/cobertura.xml \
+          --html-nested coverage/html/index.html \
+          --html-title "xemu test coverage"
+    - name: Upload coverage report
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4
+      with:
+        name: coverage
+        path: coverage
+    # No token is needed: the upload authenticates with OIDC, and for a pull
+    # request from a fork, which cannot, Codecov takes the report without.
+    # Where Codecov refuses an upload, as from a fork it does not know, that
+    # must not fail the job. The search and the plugins are disabled because
+    # the action would otherwise run gcov itself and send every file that
+    # looks like a coverage report.
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      continue-on-error: true
+      with:
+        use_oidc: true
+        files: coverage/cobertura.xml
+        disable_search: true
+        plugins: noop
