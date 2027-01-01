@@ -67,7 +67,7 @@ msgstr "Zooma ti_ll anpassad storlek"
 
 #: ui/gtk.c
 msgid "Grab On _Hover"
-msgstr "Fånga vi_d hovring"
+msgstr "Fånga inmatning vi_d hovring"
 
 #: ui/gtk.c
 msgid "_Grab Input"
@@ -144,7 +144,7 @@ msgstr "Prestanda"
 
 #: ui/xui/main-menu.cc
 msgid "Hard FPU emulation"
-msgstr "Hård FPU-emulering"
+msgstr "Maskinvaruaccelererad FPU-emulering"
 
 #: ui/xui/main-menu.cc
 msgid "Use hardware-accelerated floating point emulation (requires restart)"
@@ -961,7 +961,7 @@ msgstr "Linjär"
 
 #: ui/xui/menubar.cc:206
 msgid "Nearest"
-msgstr "Närmaste"
+msgstr "Närmaste granne"
 
 #: ui/xui/menubar.cc:207
 msgid "Filter Method"
@@ -1090,32 +1090,32 @@ msgstr "Höger avtryckare"
 
 #: ui/xui/main-menu.cc
 msgid "Left Stick Axis X"
-msgstr "Vänster styrspaks X-axel"
+msgstr "X-axel för vänster styrspak"
 
 
 #: ui/xui/main-menu.cc
 msgid "Left Stick Axis Y"
-msgstr "Vänster styrspaks Y-axel"
+msgstr "Y-axel för vänster styrspak"
 
 
 #: ui/xui/main-menu.cc
 msgid "Right Stick Axis X"
-msgstr "Höger styrspaks X-axel"
+msgstr "X-axel för höger styrspak"
 
 
 #: ui/xui/main-menu.cc
 msgid "Right Stick Axis Y"
-msgstr "Höger styrspaks Y-axel"
+msgstr "Y-axel för höger styrspak"
 
 
 #: ui/xui/main-menu.cc
 msgid "Left Trigger Axis"
-msgstr "Vänster avtryckares axel"
+msgstr "Axel för vänster avtryckare"
 
 
 #: ui/xui/main-menu.cc
 msgid "Right Trigger Axis"
-msgstr "Höger avtryckares axel"
+msgstr "Axel för höger avtryckare"
 
 
 #: ui/xui/main-menu.cc
