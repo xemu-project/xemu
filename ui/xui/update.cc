@@ -72,21 +72,21 @@ void AutoUpdateWindow::Draw()
 
     const char *status_msg[] = {
         "",
-        "An error has occured. Try again.",
-        "Checking for update...",
-        "Downloading update...",
-        "Update successful! Restart to launch updated version of xemu."
+        N_("An error has occured. Try again."),
+        N_("Checking for update..."),
+        N_("Downloading update..."),
+        N_("Update successful! Restart to launch updated version of xemu.")
     };
     const char *available_msg[] = {
-        "Update availability unknown.",
-        "This version of xemu is up to date.",
-        "An updated version of xemu is available!",
+        N_("Update availability unknown."),
+        N_("This version of xemu is up to date."),
+        N_("An updated version of xemu is available!"),
     };
 
     if (updater.get_status() == UPDATER_IDLE) {
-        ImGui::Text("%s", available_msg[updater.get_update_availability()]);
+        ImGui::Text("%s", _(available_msg[updater.get_update_availability()]));
     } else {
-        ImGui::Text("%s", status_msg[updater.get_status()]);
+        ImGui::Text("%s", _(status_msg[updater.get_status()]));
     }
 
     if (updater.is_update_available()) {
@@ -97,7 +97,7 @@ void AutoUpdateWindow::Draw()
 
         ImGui::Dummy(ImVec2(0.0f, ImGui::GetStyle().ItemSpacing.y));
 
-        if (ImGui::SmallButton("Release notes...")) {
+        if (ImGui::SmallButton(_("Release notes..."))) {
             SDL_OpenURL(updater.get_release_url().c_str());
         }
     }

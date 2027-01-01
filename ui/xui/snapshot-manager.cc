@@ -114,11 +114,11 @@ void SnapshotManager::Draw()
 void SnapshotManager::DrawSnapshotDiscLoadDialog()
 {
     if (m_open_pending) {
-        ImGui::OpenPopup("DVD Drive Image");
+        ImGui::OpenPopup(_("DVD Drive Image"));
         m_open_pending = false;
     }
 
-    if (!ImGui::BeginPopupModal("DVD Drive Image", NULL, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (!ImGui::BeginPopupModal(_("DVD Drive Image"), NULL, ImGuiWindowFlags_AlwaysAutoResize)) {
         return;
     }
 

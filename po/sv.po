@@ -1286,3 +1286,59 @@ msgstr "Ta bort"
 #, c-format
 msgid "Bind to F%d"
 msgstr "Bind till F%d"
+
+#: ui/xui/update.cc
+msgid "An error has occured. Try again."
+msgstr "Ett fel uppstod. Försök igen."
+
+
+#: ui/xui/update.cc
+msgid "Checking for update..."
+msgstr "Söker efter uppdateringar..."
+
+
+#: ui/xui/update.cc
+msgid "Downloading update..."
+msgstr "Hämtar uppdateringen..."
+
+
+#: ui/xui/update.cc
+msgid "Update successful! Restart to launch updated version of xemu."
+msgstr ""
+"Uppdateringen lyckades! Starta om för att öppna den uppdaterade versionen av"
+" xemu."
+
+
+#: ui/xui/update.cc
+msgid "Update availability unknown."
+msgstr "Det är okänt om en uppdatering finns."
+
+
+#: ui/xui/update.cc
+msgid "This version of xemu is up to date."
+msgstr "Den här versionen av xemu är aktuell."
+
+
+#: ui/xui/update.cc
+msgid "An updated version of xemu is available!"
+msgstr "En nyare version av xemu är tillgänglig!"
+
+
+#: ui/xui/update.cc
+msgid "Release notes..."
+msgstr "Versionsinformation..."
+
+
+#: ui/xui/github-issue.cc
+msgid "Report GitHub Title Issue..."
+msgstr "Rapportera ett problem med speltiteln på GitHub..."
+
+
+#: ui/xui/notifications.cc
+msgid "Error"
+msgstr "Fel"
+
+
+#: ui/xui/snapshot-manager.cc
+msgid "DVD Drive Image"
+msgstr "DVD-enhetens skivavbild"
