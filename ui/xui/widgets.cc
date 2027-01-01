@@ -16,6 +16,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 //
+#include "i18n.hh"
 #include "widgets.hh"
 #include "misc.hh"
 #include "font-manager.hh"
@@ -47,7 +48,7 @@ void SectionTitle(const char *title)
 {
     ImGui::Spacing();
     ImGui::PushFont(g_font_mgr.m_menu_font_medium);
-    ImGui::Text("%s", title);
+    ImGui::Text("%s", _(title));
     ImGui::PopFont();
     Separator();
 }
@@ -71,7 +72,7 @@ float GetWidgetTitleDescriptionHeight(const char *title,
 }
 
 void WidgetTitleDescription(const char *title, const char *description,
-                            ImVec2 pos)
+                            ImVec2 pos, bool translate_description)
 {
     ImDrawList *draw_list = ImGui::GetWindowDrawList();
     ImGuiStyle &style = ImGui::GetStyle();
@@ -82,14 +83,16 @@ void WidgetTitleDescription(const char *title, const char *description,
 
     ImGui::PushFont(g_font_mgr.m_menu_font_medium);
     float title_height = ImGui::GetTextLineHeight();
-    draw_list->AddText(text_pos, ImGui::GetColorU32(ImGuiCol_Text), title);
+    draw_list->AddText(text_pos, ImGui::GetColorU32(ImGuiCol_Text), _(title));
     ImGui::PopFont();
 
     if (description) {
         text_pos.y += title_height + style.ItemInnerSpacing.y;
 
         ImGui::PushFont(g_font_mgr.m_default_font);
-        draw_list->AddText(text_pos, ImGui::GetColorU32(ImVec4(0.94f, 0.94f, 0.94f, 0.70f)), description);
+        draw_list->AddText(text_pos,
+                           ImGui::GetColorU32(ImVec4(0.94f, 0.94f, 0.94f, 0.70f)),
+                           translate_description ? _(description) : description);
         ImGui::PopFont();
     }
 }
@@ -306,7 +309,7 @@ void FilePicker(const char *str_id, const char *current_path,
     ImGuiStyle &style = ImGui::GetStyle();
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImVec2 cursor = ImGui::GetCursorPos();
-    const char *desc = (current_path && strlen(current_path)) ? current_path : "(None Selected)";
+    const char *desc = (current_path && strlen(current_path)) ? current_path : _("(None Selected)");
     ImVec2 bb(ImGui::GetColumnWidth(),
               GetWidgetTitleDescriptionHeight(str_id, desc));
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0, 0));
@@ -324,7 +327,7 @@ void FilePicker(const char *str_id, const char *current_path,
     ImGui::PopID();
     ImGui::PopStyleVar();
 
-    WidgetTitleDescription(str_id, desc, p);
+    WidgetTitleDescription(str_id, desc, p, false);
 
     const ImVec2 p0 = ImGui::GetItemRectMin();
     const ImVec2 p1 = ImGui::GetItemRectMax();
@@ -413,13 +416,15 @@ bool ChevronCombo(const char *label, int *current_item,
 
     // Call the getter to obtain the preview string which is a parameter to BeginCombo()
     const char* preview_value = NULL;
-    if (*current_item >= 0 && *current_item < items_count)
+    if (*current_item >= 0 && *current_item < items_count) {
         items_getter(data, *current_item, &preview_value);
+    }
+    const char *translated_preview_value = preview_value ? _(preview_value) : NULL;
 
     ImGui::SetNextItemWidth(combo_width);
     ImGui::PushFont(g_font_mgr.m_menu_font_small);
     ImGui::PushID(label);
-    if (ImGui::BeginCombo("###chevron_combo", preview_value, ImGuiComboFlags_NoArrowButton)) {
+    if (ImGui::BeginCombo("###chevron_combo", translated_preview_value, ImGuiComboFlags_NoArrowButton)) {
         // Display items
         // FIXME-OPT: Use clipper (but we need to disable it on the appearing frame to make sure our call to SetItemDefaultFocus() is processed)
         for (int i = 0; i < items_count; i++)
@@ -428,8 +433,8 @@ bool ChevronCombo(const char *label, int *current_item,
             const bool item_selected = (i == *current_item);
             const char* item_text;
             if (!items_getter(data, i, &item_text))
-                item_text = "*Unknown item*";
-            if (ImGui::Selectable(item_text, item_selected))
+                item_text = N_("*Unknown item*");
+            if (ImGui::Selectable(_(item_text), item_selected))
             {
                 value_changed = true;
                 *current_item = i;
@@ -490,23 +495,8 @@ bool ChevronCombo(const char* label, int* current_item, const char* items_separa
 
 void Hyperlink(const char *text, const char *url)
 {
-    ImColor col;
-    ImGui::Text("%s", text);
-    if (ImGui::IsItemHovered()) {
-        col = IM_COL32_WHITE;
-        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-    } else {
-        col = ImColor(127, 127, 127, 255);
-    }
-
-    ImVec2 max = ImGui::GetItemRectMax();
-    ImVec2 min = ImGui::GetItemRectMin();
-    min.x -= 1 * g_viewport_mgr.m_scale;
-    min.y = max.y;
-    max.x -= 1 * g_viewport_mgr.m_scale;
-    ImGui::GetWindowDrawList()->AddLine(min, max, col, 1.0 * g_viewport_mgr.m_scale);
-
-    if (ImGui::IsItemClicked()) {
+    // A button participates in keyboard and gamepad navigation.
+    if (ImGui::SmallButton(text)) {
         SDL_OpenURL(url);
     }
 }

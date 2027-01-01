@@ -20,13 +20,14 @@
 #include <functional>
 #include <SDL3/SDL_dialog.h>
 #include "common.hh"
+#include "i18n.hh"
 
 void Separator();
 void SectionTitle(const char *title);
 float GetWidgetTitleDescriptionHeight(const char *title,
                                       const char *description);
 void WidgetTitleDescription(const char *title, const char *description,
-                            ImVec2 pos);
+                            ImVec2 pos, bool translate_description = true);
 void WidgetTitleDescriptionItem(const char *str_id,
                                 const char *description = nullptr);
 float GetSliderRadius(ImVec2 size);
@@ -46,7 +47,30 @@ void PrepareComboTitleDescription(const char *label, const char *description,
 bool ChevronCombo(const char *label, int *current_item,
                   bool (*items_getter)(void *, int, const char **), void *data,
                   int items_count, const char *description = NULL);
+template <size_t N>
+bool ChevronCombo(const char *label, int *current_item,
+                  const char *const (&items)[N], const char *description = NULL)
+{
+    auto getter = [](void *data, int index, const char **text) {
+        *text = static_cast<const char *const *>(data)[index];
+        return true;
+    };
+    return ChevronCombo(label, current_item, getter,
+                        const_cast<const char **>(items), N, description);
+}
 bool ChevronCombo(const char* label, int* current_item, const char* items_separated_by_zeros, const char *description = NULL);
+// Translate displayed choices while keeping their indices unchanged.
+template <size_t N>
+bool TranslatedCombo(const char *label, int *current,
+                     const char *const (&items)[N])
+{
+    const char *translated[N];
+    for (size_t i = 0; i < N; ++i) {
+        translated[i] = _(items[i]);
+    }
+    return ImGui::Combo(label, current, translated, N);
+}
+
 void Hyperlink(const char *text, const char *url);
 void HelpMarker(const char* desc);
 void Logo();

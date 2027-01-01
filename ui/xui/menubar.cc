@@ -17,6 +17,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 //
 #include "ui/xemu-notifications.h"
+#include "i18n.hh"
 #include "common.hh"
 #include "main-menu.hh"
 #include "menubar.hh"
@@ -91,15 +92,15 @@ void ShowMainMenu()
 
     if (ImGui::BeginMainMenuBar())
     {
-        if (ImGui::BeginMenu("Machine"))
+        if (ImGui::BeginMenu(_("Machine")))
         {
-            if (ImGui::MenuItem(running ? "Pause" : "Resume", SHORTCUT_MENU_TEXT(P))) ActionTogglePause();
-            if (ImGui::MenuItem("Screenshot", "F12")) ActionScreenshot();
+            if (ImGui::MenuItem(running ? _("Pause") : _("Resume"), SHORTCUT_MENU_TEXT(P))) ActionTogglePause();
+            if (ImGui::MenuItem(_("Screenshot"), "F12")) ActionScreenshot();
 
-            if (ImGui::BeginMenu("Snapshot")) {
-                if (ImGui::MenuItem("Create Snapshot")) {
+            if (ImGui::BeginMenu(_("Snapshot"))) {
+                if (ImGui::MenuItem(_("Create Snapshot"))) {
                     xemu_snapshots_save(NULL, NULL);
-                    xemu_queue_notification("Created new snapshot");
+                    xemu_queue_notification(_("Created new snapshot"));
                 }
 
                 for (int i = 0; i < 4; ++i) {
@@ -113,11 +114,11 @@ void ShowMainMenu()
                             (**(g_snapshot_shortcut_index_key_map[i]) != 0);
 
                     if (bound) {
-                        load_name = g_strdup_printf("Load '%s'", *(g_snapshot_shortcut_index_key_map[i]));
-                        save_name = g_strdup_printf("Save '%s'", *(g_snapshot_shortcut_index_key_map[i]));
+                        load_name = g_strdup_printf(_("Load '%s'"), *(g_snapshot_shortcut_index_key_map[i]));
+                        save_name = g_strdup_printf(_("Save '%s'"), *(g_snapshot_shortcut_index_key_map[i]));
                     } else {
-                        load_name = g_strdup_printf("Load F%d (Unbound)", i + 5);
-                        save_name = g_strdup_printf("Save F%d (Unbound)", i + 5);
+                        load_name = g_strdup_printf(_("Load F%d (Unbound)"), i + 5);
+                        save_name = g_strdup_printf(_("Save F%d (Unbound)"), i + 5);
                     }
 
                     ImGui::Separator();
@@ -140,21 +141,21 @@ void ShowMainMenu()
 
             ImGui::Separator();
 
-            if (ImGui::MenuItem("Eject Disc", SHORTCUT_MENU_TEXT(E))) ActionEjectDisc();
-            if (ImGui::MenuItem("Load Disc...", SHORTCUT_MENU_TEXT(O))) ActionLoadDisc();
+            if (ImGui::MenuItem(_("Eject Disc"), SHORTCUT_MENU_TEXT(E))) ActionEjectDisc();
+            if (ImGui::MenuItem(_("Load Disc..."), SHORTCUT_MENU_TEXT(O))) ActionLoadDisc();
 
             ImGui::Separator();
 
-            if (ImGui::MenuItem("Settings...")) g_main_menu.ShowSettings();
+            if (ImGui::MenuItem(_("Settings..."))) g_main_menu.ShowSettings();
 
             ImGui::Separator();
 
-            if (ImGui::MenuItem("Reset", SHORTCUT_MENU_TEXT(R))) ActionReset();
-            if (ImGui::MenuItem("Exit", SHORTCUT_MENU_TEXT(Q))) ActionShutdown();
+            if (ImGui::MenuItem(_("Reset"), SHORTCUT_MENU_TEXT(R))) ActionReset();
+            if (ImGui::MenuItem(_("Exit"), SHORTCUT_MENU_TEXT(Q))) ActionShutdown();
             ImGui::EndMenu();
         }
 
-        if (ImGui::BeginMenu("View"))
+        if (ImGui::BeginMenu(_("View")))
         {
             int ui_scale_idx;
             if (g_config.display.ui.auto_scale) {
@@ -164,10 +165,8 @@ void ShowMainMenu()
                 if (ui_scale_idx < 1) ui_scale_idx = 1;
                 else if (ui_scale_idx > 2) ui_scale_idx = 2;
             }
-            if (ImGui::Combo("UI Scale", &ui_scale_idx,
-                             "Auto\0"
-                             "1x\0"
-                             "2x\0")) {
+            static const char *const ui_scales[] = { N_("Auto"), "1x", "2x" };
+            if (TranslatedCombo(_("UI Scale"), &ui_scale_idx, ui_scales)) {
                 if (ui_scale_idx == 0) {
                     g_config.display.ui.auto_scale = true;
                 } else {
@@ -176,16 +175,16 @@ void ShowMainMenu()
                 }
             }
 
-            ImGui::Combo("Backend", &g_config.display.renderer,
-                 "Null\0"
-                 "OpenGL\0"
+            static const char *const backends[] = {
+                N_("Null"), "OpenGL",
 #ifdef CONFIG_VULKAN
-                 "Vulkan\0"
+                "Vulkan",
 #endif
-                );
+            };
+            TranslatedCombo(_("Backend"), &g_config.display.renderer, backends);
 
             int rendering_scale = nv2a_get_surface_scale_factor() - 1;
-            if (ImGui::Combo("Int. Resolution Scale", &rendering_scale,
+            if (ImGui::Combo(_("Int. Resolution Scale"), &rendering_scale,
                              "1x\0"
                              "2x\0"
                              "3x\0"
@@ -199,16 +198,16 @@ void ShowMainMenu()
                 nv2a_set_surface_scale_factor(rendering_scale + 1);
             }
 
-            ImGui::Combo("Display Mode", &g_config.display.ui.fit,
-                         "Center\0Scale\0Stretch\0");
+            static const char *const display_modes[] = { N_("Center"), N_("Scale"), N_("Stretch") };
+            TranslatedCombo(_("Display Mode"), &g_config.display.ui.fit, display_modes);
             ImGui::SameLine();
-            HelpMarker("Controls how the rendered content should be scaled "
-                       "into the window");
-            ImGui::Combo("Filter Method", &g_config.display.filtering,
-                         "Linear\0Nearest\0");
-            ImGui::Combo("Aspect Ratio", &g_config.display.ui.aspect_ratio,
-                         "Native\0Auto\0""4:3\0""16:9\0");
-            if (ImGui::MenuItem("Fullscreen", "F11",
+            HelpMarker(_("Controls how the rendered content should be scaled "
+                         "into the window"));
+            static const char *const filters[] = { N_("Linear"), N_("Nearest") };
+            TranslatedCombo(_("Filter Method"), &g_config.display.filtering, filters);
+            static const char *const ratios[] = { N_("Native"), N_("Auto"), "4:3", "16:9" };
+            TranslatedCombo(_("Aspect Ratio"), &g_config.display.ui.aspect_ratio, ratios);
+            if (ImGui::MenuItem(_("Fullscreen"), "F11",
                                 xemu_is_fullscreen(), true)) {
                 xemu_toggle_fullscreen();
             }
@@ -216,35 +215,35 @@ void ShowMainMenu()
             ImGui::EndMenu();
         }
 
-        if (ImGui::BeginMenu("Debug"))
+        if (ImGui::BeginMenu(_("Debug")))
         {
-            ImGui::MenuItem("Monitor", "~", &monitor_window.is_open);
-            ImGui::MenuItem("Audio", NULL, &apu_window.m_is_open);
-            ImGui::MenuItem("Video", NULL, &video_window.m_is_open);
+            ImGui::MenuItem(_("Monitor"), "~", &monitor_window.is_open);
+            ImGui::MenuItem(_("Audio"), NULL, &apu_window.m_is_open);
+            ImGui::MenuItem(_("Video"), NULL, &video_window.m_is_open);
 #ifdef CONFIG_RENDERDOC
             if (nv2a_dbg_renderdoc_available()) {
-                ImGui::MenuItem("RenderDoc: Capture", NULL, &g_capture_renderdoc_frame);
+                ImGui::MenuItem(_("RenderDoc: Capture"), NULL, &g_capture_renderdoc_frame);
             }
 #endif
             ImGui::EndMenu();
         }
 
-        if (ImGui::BeginMenu("Help"))
+        if (ImGui::BeginMenu(_("Help")))
         {
-            if (ImGui::MenuItem("Help", NULL)) {
+            if (ImGui::MenuItem(_("Help"), NULL)) {
                 SDL_OpenURL("https://xemu.app/docs/getting-started/");
             }
 
-            ImGui::MenuItem("Report Compatibility...", NULL,
+            ImGui::MenuItem(_("Report Compatibility..."), NULL,
                             &compatibility_reporter_window.is_open);
 
             ShowReportGitHubIssueMenuItem();
 #if defined(_WIN32)
-            ImGui::MenuItem("Check for Updates...", NULL, &update_window.is_open);
+            ImGui::MenuItem(_("Check for Updates..."), NULL, &update_window.is_open);
 #endif
 
             ImGui::Separator();
-            if (ImGui::MenuItem("About")) g_main_menu.ShowAbout();
+            if (ImGui::MenuItem(_("About"))) g_main_menu.ShowAbout();
             ImGui::EndMenu();
         }
 

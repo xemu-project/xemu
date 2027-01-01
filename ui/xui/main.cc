@@ -24,12 +24,18 @@
 #include <math.h>
 #include <functional>
 #include <assert.h>
+#if defined(__APPLE__)
+#include <limits.h>
+#include <mach-o/dyld.h>
+#endif
 #include <fpng.h>
 
 #include <deque>
 #include <vector>
 #include <string>
 #include <memory>
+
+extern "C" char *get_relocated_path(const char *dir);
 
 #include "actions.hh"
 #include "common.hh"
@@ -128,8 +134,56 @@ static void InitializeStyle()
     g_base_style = s;
 }
 
+static void xemu_i18n_init(void)
+{
+    setlocale(LC_ALL, "");
+    setlocale(LC_NUMERIC, "C");
+    char *dir = get_relocated_path(CONFIG_QEMU_LOCALEDIR);
+#if !defined(_WIN32)
+    // Portable packages keep catalogs next to the executable. Do not create
+    // qemu-bundle, which also changes QEMU's firmware lookup paths.
+    const char *base_path = SDL_GetBasePath();
+    char *portable_dir = base_path ? g_build_filename(base_path, "locale", nullptr) : nullptr;
+#if defined(__APPLE__)
+    // SDL's base path can be the bundle's parent directory. Resolve the
+    // executable's Resources directory independently of that setting.
+    char executable[PATH_MAX];
+    uint32_t executable_size = sizeof(executable);
+    char *bundle_dir = nullptr;
+    if (_NSGetExecutablePath(executable, &executable_size) == 0) {
+        char *executable_dir = g_path_get_dirname(executable);
+        bundle_dir = g_build_filename(executable_dir, "..", "Resources", "locale", nullptr);
+        g_free(executable_dir);
+    }
+#endif
+    const char *catalog_dir = portable_dir && g_file_test(portable_dir, G_FILE_TEST_IS_DIR)
+        ? portable_dir : dir;
+#if defined(__APPLE__)
+    if (bundle_dir && g_file_test(bundle_dir, G_FILE_TEST_IS_DIR)) {
+        catalog_dir = bundle_dir;
+    }
+#endif
+#else
+    const char *catalog_dir = dir;
+#endif
+    bindtextdomain(GETTEXT_PACKAGE, catalog_dir);
+    bind_textdomain_codeset(GETTEXT_PACKAGE, "UTF-8");
+    textdomain(GETTEXT_PACKAGE);
+#if defined(_WIN32)
+    xemu_i18n_select_catalog();
+#endif
+#if defined(__APPLE__)
+    g_free(bundle_dir);
+#endif
+#if !defined(_WIN32)
+    g_free(portable_dir);
+#endif
+    g_free(dir);
+}
+
 void xemu_hud_init(SDL_Window* window, void* sdl_gl_context)
 {
+    xemu_i18n_init();
     xemu_monitor_init();
     g_vsync = g_config.display.window.vsync;
 
