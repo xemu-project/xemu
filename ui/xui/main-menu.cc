@@ -995,8 +995,8 @@ void MainMenuNetworkView::DrawPcapOptions(bool appearing)
 
     if (iface_mgr->m_failed_to_load_lib) {
 #if defined(_WIN32)
-        const char *msg = "npcap library could not be loaded.\n"
-                          "To use this backend, please install npcap.";
+        const char *msg = _("npcap library could not be loaded.\n"
+                            "To use this backend, please install npcap.");
         ImGui::Text("%s", msg);
         ImGui::Dummy(ImVec2(0,10*g_viewport_mgr.m_scale));
         ImGui::SetCursorPosX((ImGui::GetWindowWidth()-120*g_viewport_mgr.m_scale)/2);
@@ -1012,8 +1012,8 @@ void MainMenuNetworkView::DrawPcapOptions(bool appearing)
         float combo_width = ImGui::GetColumnWidth();
         float combo_size_ratio = 0.5;
         combo_width *= combo_size_ratio;
-        PrepareComboTitleDescription("Network interface",
-                                     "Host network interface to bridge with",
+        PrepareComboTitleDescription(N_("Network interface"),
+                                     N_("Host network interface to bridge with"),
                                      combo_size_ratio);
         ImGui::SetNextItemWidth(combo_width);
         ImGui::PushFont(g_font_mgr.m_menu_font_small);
@@ -1132,15 +1132,15 @@ void MainMenuNetworkView::DrawUdpOptions(bool appearing)
     float width = ImGui::GetColumnWidth() * size_ratio;
     ImGui::PushFont(g_font_mgr.m_menu_font_small);
     PrepareComboTitleDescription(
-        "Remote Address",
-        "Destination addr:port to forward packets to (1.2.3.4:9968)",
+        N_("Remote Address"),
+        N_("Destination addr:port to forward packets to (1.2.3.4:9968)"),
         size_ratio);
     ImGui::SetNextItemWidth(width);
     if (ImGui::InputText("###remote_host", remote_addr, sizeof(remote_addr))) {
         xemu_settings_set_string(&g_config.net.udp.remote_addr, remote_addr);
     }
     PrepareComboTitleDescription(
-        "Bind Address", "Local addr:port to receive packets on (0.0.0.0:9968)",
+        N_("Bind Address"), N_("Local addr:port to receive packets on (0.0.0.0:9968)"),
         size_ratio);
     ImGui::SetNextItemWidth(width);
     if (ImGui::InputText("###local_host", local_addr, sizeof(local_addr))) {

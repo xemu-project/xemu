@@ -1172,3 +1172,41 @@ msgstr "Protokoll"
 #: ui/xui/main-menu.cc
 msgid "Action"
 msgstr "Åtgärd"
+
+#: ui/xui/main-menu.cc
+msgid "Network interface"
+msgstr "Nätverksgränssnitt"
+
+
+#: ui/xui/main-menu.cc
+msgid "Host network interface to bridge with"
+msgstr "Värdens nätverksgränssnitt att brygga till"
+
+
+#: ui/xui/main-menu.cc
+msgid "Remote Address"
+msgstr "Fjärradress"
+
+
+#: ui/xui/main-menu.cc
+msgid "Destination addr:port to forward packets to (1.2.3.4:9968)"
+msgstr "Måladress och port för vidarebefordrade paket (1.2.3.4:9968)"
+
+
+#: ui/xui/main-menu.cc
+msgid "Bind Address"
+msgstr "Bindningsadress"
+
+
+#: ui/xui/main-menu.cc
+msgid "Local addr:port to receive packets on (0.0.0.0:9968)"
+msgstr "Lokal adress och port för att ta emot paket (0.0.0.0:9968)"
+
+
+#: ui/xui/main-menu.cc
+msgid ""
+"npcap library could not be loaded.\n"
+"To use this backend, please install npcap."
+msgstr ""
+"Det gick inte att läsa in npcap-biblioteket.\n"
+"Installera npcap för att använda den här bakänden."
