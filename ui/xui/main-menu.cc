@@ -1240,7 +1240,7 @@ bool MainMenuSnapshotsView::BigSnapshotButton(QEMUSnapshotInfo *snapshot,
     // Snapshot XBE title name
     ImGui::PushFont(g_font_mgr.m_menu_font_small);
     const char *title_name = data->xbe_title_name ? data->xbe_title_name :
-                                                    "(Unknown XBE Title Name)";
+                                                    _("(Unknown XBE Title Name)");
     draw_list->AddText(ImVec2(p0.x + title_pos.x, p0.y + title_pos.y),
                        IM_COL32(255, 255, 255, 200), title_name);
 
@@ -1255,7 +1255,7 @@ bool MainMenuSnapshotsView::BigSnapshotButton(QEMUSnapshotInfo *snapshot,
     // Snapshot keyboard binding
     if (current_snapshot_binding != -1) {
         char *binding_text =
-            g_strdup_printf("Bound to F%d", current_snapshot_binding + 5);
+            g_strdup_printf(_("Bound to F%d"), current_snapshot_binding + 5);
         draw_list->AddText(ImVec2(p0.x + binding_pos.x, p0.y + binding_pos.y),
                            IM_COL32(255, 255, 255, 200), binding_text);
         g_free(binding_text);
@@ -1337,7 +1337,7 @@ void MainMenuSnapshotsView::Draw()
 
     ImGui::SetNextItemWidth(ImGui::GetColumnWidth() * 0.8);
     ImGui::PushFont(g_font_mgr.m_menu_font_small);
-    ImGui::InputTextWithHint("##search", "Search or name new snapshot...",
+    ImGui::InputTextWithHint("##search", _("Search or name new snapshot..."),
                              &m_search_buf, ImGuiInputTextFlags_CallbackEdit,
                              &OnSearchTextUpdate, this);
 
@@ -1356,7 +1356,7 @@ void MainMenuSnapshotsView::Draw()
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 0, 0, 1));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1, 0, 0, 1));
     }
-    if (ImGui::Button(snapshot_with_create_name_exists ? "Replace" : "Create",
+    if (ImGui::Button(snapshot_with_create_name_exists ? _("Replace") : _("Create"),
                       ImVec2(-FLT_MIN, 0))) {
         xemu_snapshots_save(m_search_buf.empty() ? NULL : m_search_buf.c_str(),
                             NULL);
@@ -1367,8 +1367,8 @@ void MainMenuSnapshotsView::Draw()
     }
 
     if (snapshot_with_create_name_exists && ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("A snapshot with the name \"%s\" already exists. "
-                          "This button will overwrite the existing snapshot.",
+        ImGui::SetTooltip(_("A snapshot with the name \"%s\" already exists. "
+                           "This button will overwrite the existing snapshot."),
                           m_search_buf.c_str());
     }
     ImGui::PopFont();
@@ -1446,12 +1446,12 @@ void MainMenuSnapshotsView::Draw()
         const char *msg;
         if (g_snapshot_mgr.m_snapshots_len) {
             if (!m_search_buf.empty()) {
-                msg = "Press Create to create new snapshot";
+                msg = _("Press Create to create new snapshot");
             } else {
-                msg = "No snapshots match filter criteria";
+                msg = _("No snapshots match filter criteria");
             }
         } else {
-            msg = "No snapshots to display";
+            msg = _("No snapshots to display");
         }
         ImVec2 dim = ImGui::CalcTextSize(msg);
         ImVec2 cur = ImGui::GetCursorPos();
@@ -1468,13 +1468,13 @@ void MainMenuSnapshotsView::DrawSnapshotContextMenu(
         return;
     }
 
-    if (ImGui::MenuItem("Load")) {
+    if (ImGui::MenuItem(_("Load"))) {
         ActionLoadSnapshotChecked(snapshot->name);
     }
 
-    if (ImGui::BeginMenu("Keybinding")) {
+    if (ImGui::BeginMenu(_("Keybinding"))) {
         for (int i = 0; i < 4; ++i) {
-            char *item_name = g_strdup_printf("Bind to F%d", i + 5);
+            char *item_name = g_strdup_printf(_("Bind to F%d"), i + 5);
 
             if (ImGui::MenuItem(item_name)) {
                 if (current_snapshot_binding >= 0) {
@@ -1493,7 +1493,7 @@ void MainMenuSnapshotsView::DrawSnapshotContextMenu(
         }
 
         if (current_snapshot_binding >= 0) {
-            if (ImGui::MenuItem("Unbind")) {
+            if (ImGui::MenuItem(_("Unbind"))) {
                 xemu_settings_set_string(
                     g_snapshot_shortcut_index_key_map[current_snapshot_binding],
                     "");
@@ -1507,11 +1507,11 @@ void MainMenuSnapshotsView::DrawSnapshotContextMenu(
 
     Error *err = NULL;
 
-    if (ImGui::MenuItem("Replace")) {
+    if (ImGui::MenuItem(_("Replace"))) {
         xemu_snapshots_save(snapshot->name, &err);
     }
 
-    if (ImGui::MenuItem("Delete")) {
+    if (ImGui::MenuItem(_("Delete"))) {
         xemu_snapshots_delete(snapshot->name, &err);
     }
 

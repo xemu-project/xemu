@@ -1210,3 +1210,79 @@ msgid ""
 msgstr ""
 "Det gick inte att läsa in npcap-biblioteket.\n"
 "Installera npcap för att använda den här bakänden."
+
+#: ui/xui/main-menu.cc
+msgid "(Unknown XBE Title Name)"
+msgstr "(Okänt XBE-titelnamn)"
+
+
+#: ui/xui/main-menu.cc
+#, c-format
+msgid "Bound to F%d"
+msgstr "Bunden till F%d"
+
+
+#: ui/xui/main-menu.cc
+msgid "Search or name new snapshot..."
+msgstr "Sök eller namnge en ny ögonblicksbild..."
+
+
+#: ui/xui/main-menu.cc
+msgid "Replace"
+msgstr "Ersätt"
+
+
+#: ui/xui/main-menu.cc
+msgid "Create"
+msgstr "Skapa"
+
+
+#: ui/xui/main-menu.cc
+#, c-format
+msgid ""
+"A snapshot with the name \"%s\" already exists. This button will overwrite "
+"the existing snapshot."
+msgstr ""
+"En ögonblicksbild med namnet \"%s\" finns redan. Knappen skriver över den "
+"befintliga ögonblicksbilden."
+
+
+#: ui/xui/main-menu.cc
+msgid "Press Create to create new snapshot"
+msgstr "Tryck på Skapa för att skapa en ny ögonblicksbild"
+
+
+#: ui/xui/main-menu.cc
+msgid "No snapshots match filter criteria"
+msgstr "Inga ögonblicksbilder matchar filtervillkoren"
+
+
+#: ui/xui/main-menu.cc
+msgid "No snapshots to display"
+msgstr "Inga ögonblicksbilder att visa"
+
+
+#: ui/xui/main-menu.cc
+msgid "Load"
+msgstr "Läs in"
+
+
+#: ui/xui/main-menu.cc
+msgid "Keybinding"
+msgstr "Tangentbindning"
+
+
+#: ui/xui/main-menu.cc
+msgid "Unbind"
+msgstr "Ta bort bindning"
+
+
+#: ui/xui/main-menu.cc
+msgid "Delete"
+msgstr "Ta bort"
+
+
+#: ui/xui/main-menu.cc
+#, c-format
+msgid "Bind to F%d"
+msgstr "Bind till F%d"
