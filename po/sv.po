@@ -1141,3 +1141,34 @@ msgstr "Tryck på en tangent för att ändra bindningen"
 #: ui/xui/main-menu.cc
 msgid "Invalid"
 msgstr "Ogiltig"
+
+#: ui/xui/main-menu.cc
+msgid "Port Forwarding"
+msgstr "Portvidarebefordran"
+
+
+#: ui/xui/main-menu.cc
+msgid "Configure xemu to forward connections to guest on these ports"
+msgstr ""
+"Konfigurera xemu för att vidarebefordra anslutningar till gästen på dessa "
+"portar"
+
+
+#: ui/xui/main-menu.cc
+msgid "Host Port"
+msgstr "Värdport"
+
+
+#: ui/xui/main-menu.cc
+msgid "Guest Port"
+msgstr "Gästport"
+
+
+#: ui/xui/main-menu.cc
+msgid "Protocol"
+msgstr "Protokoll"
+
+
+#: ui/xui/main-menu.cc
+msgid "Action"
+msgstr "Åtgärd"

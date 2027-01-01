@@ -1048,16 +1048,16 @@ void MainMenuNetworkView::DrawNatOptions(bool appearing)
 {
     static ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg;
     WidgetTitleDescriptionItem(
-        "Port Forwarding",
-        "Configure xemu to forward connections to guest on these ports");
+        N_("Port Forwarding"),
+        N_("Configure xemu to forward connections to guest on these ports"));
     float p = ImGui::GetFrameHeight() * 0.3;
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(p, p));
     if (ImGui::BeginTable("port_forward_tbl", 4, flags))
     {
-        ImGui::TableSetupColumn("Host Port");
-        ImGui::TableSetupColumn("Guest Port");
-        ImGui::TableSetupColumn("Protocol");
-        ImGui::TableSetupColumn("Action");
+        ImGui::TableSetupColumn(_("Host Port"));
+        ImGui::TableSetupColumn(_("Guest Port"));
+        ImGui::TableSetupColumn(_("Protocol"));
+        ImGui::TableSetupColumn(_("Action"));
         ImGui::TableHeadersRow();
 
         for (unsigned int row = 0; row < g_config.net.nat.forward_ports_count; row++)
