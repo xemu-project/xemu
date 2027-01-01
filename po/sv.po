@@ -982,3 +982,162 @@ msgstr "Rapportera kompatibilitet ..."
 #: ui/xui/menubar.cc:242
 msgid "Check for Updates..."
 msgstr "Sök efter uppdateringar ..."
+
+#: ui/xui/main-menu.cc
+msgid "Back"
+msgstr "Tillbaka"
+
+
+#: ui/xui/main-menu.cc
+msgid "Guide"
+msgstr "Guide"
+
+
+#: ui/xui/main-menu.cc
+msgid "Start"
+msgstr "Start"
+
+
+#: ui/xui/main-menu.cc
+msgid "Left Stick Button"
+msgstr "Vänster styrspaksknapp"
+
+
+#: ui/xui/main-menu.cc
+msgid "Right Stick Button"
+msgstr "Höger styrspaksknapp"
+
+
+#: ui/xui/main-menu.cc
+msgid "White"
+msgstr "Vit"
+
+
+#: ui/xui/main-menu.cc
+msgid "Black"
+msgstr "Svart"
+
+
+#: ui/xui/main-menu.cc
+msgid "DPad Up"
+msgstr "Styrkors upp"
+
+
+#: ui/xui/main-menu.cc
+msgid "DPad Down"
+msgstr "Styrkors ned"
+
+
+#: ui/xui/main-menu.cc
+msgid "DPad Left"
+msgstr "Styrkors vänster"
+
+
+#: ui/xui/main-menu.cc
+msgid "DPad Right"
+msgstr "Styrkors höger"
+
+
+#: ui/xui/main-menu.cc
+msgid "Left Stick Up"
+msgstr "Vänster styrspak upp"
+
+
+#: ui/xui/main-menu.cc
+msgid "Left Stick Left"
+msgstr "Vänster styrspak vänster"
+
+
+#: ui/xui/main-menu.cc
+msgid "Left Stick Right"
+msgstr "Vänster styrspak höger"
+
+
+#: ui/xui/main-menu.cc
+msgid "Left Stick Down"
+msgstr "Vänster styrspak ned"
+
+
+#: ui/xui/main-menu.cc
+msgid "Left Trigger"
+msgstr "Vänster avtryckare"
+
+
+#: ui/xui/main-menu.cc
+msgid "Right Stick Up"
+msgstr "Höger styrspak upp"
+
+
+#: ui/xui/main-menu.cc
+msgid "Right Stick Left"
+msgstr "Höger styrspak vänster"
+
+
+#: ui/xui/main-menu.cc
+msgid "Right Stick Right"
+msgstr "Höger styrspak höger"
+
+
+#: ui/xui/main-menu.cc
+msgid "Right Stick Down"
+msgstr "Höger styrspak ned"
+
+
+#: ui/xui/main-menu.cc
+msgid "Right Trigger"
+msgstr "Höger avtryckare"
+
+
+#: ui/xui/main-menu.cc
+msgid "Left Stick Axis X"
+msgstr "Vänster styrspaks X-axel"
+
+
+#: ui/xui/main-menu.cc
+msgid "Left Stick Axis Y"
+msgstr "Vänster styrspaks Y-axel"
+
+
+#: ui/xui/main-menu.cc
+msgid "Right Stick Axis X"
+msgstr "Höger styrspaks X-axel"
+
+
+#: ui/xui/main-menu.cc
+msgid "Right Stick Axis Y"
+msgstr "Höger styrspaks Y-axel"
+
+
+#: ui/xui/main-menu.cc
+msgid "Left Trigger Axis"
+msgstr "Vänster avtryckares axel"
+
+
+#: ui/xui/main-menu.cc
+msgid "Right Trigger Axis"
+msgstr "Höger avtryckares axel"
+
+
+#: ui/xui/main-menu.cc
+msgid "Input Mapping"
+msgstr "Inmatningsmappning"
+
+
+#: ui/xui/main-menu.cc
+msgid "Emulated Input"
+msgstr "Emulerad inmatning"
+
+
+#: ui/xui/main-menu.cc
+msgid "Host Input"
+msgstr "Värdens inmatning"
+
+
+#: ui/xui/main-menu.cc
+msgid "Press a key to rebind"
+msgstr "Tryck på en tangent för att ändra bindningen"
+
+
+#: ui/xui/main-menu.cc
+msgid "Invalid"
+msgstr "Ogiltig"

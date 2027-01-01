@@ -524,14 +524,14 @@ void MainMenuInputView::Draw()
         tc.w = 0.0f;
         ImGui::PushStyleColor(ImGuiCol_Header, tc);
 
-        if (ImGui::CollapsingHeader("Input Mapping")) {
+        if (ImGui::CollapsingHeader(_("Input Mapping"))) {
             float p = ImGui::GetFrameHeight() * 0.3;
             ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(p, p));
             if (ImGui::BeginTable("input_remap_tbl", 2,
                                   ImGuiTableFlags_RowBg |
                                       ImGuiTableFlags_Borders)) {
-                ImGui::TableSetupColumn("Emulated Input");
-                ImGui::TableSetupColumn("Host Input");
+                ImGui::TableSetupColumn(_("Emulated Input"));
+                ImGui::TableSetupColumn(_("Host Input"));
                 ImGui::TableHeadersRow();
 
                 PopulateTableController(bound_state);
@@ -591,43 +591,43 @@ void MainMenuInputView::PopulateTableController(ControllerState *state)
         "B",
         "X",
         "Y",
-        "Back",
-        "Guide",
-        "Start",
-        "Left Stick Button",
-        "Right Stick Button",
-        "White",
-        "Black",
-        "DPad Up",
-        "DPad Down",
-        "DPad Left",
-        "DPad Right",
+        N_("Back"),
+        N_("Guide"),
+        N_("Start"),
+        N_("Left Stick Button"),
+        N_("Right Stick Button"),
+        N_("White"),
+        N_("Black"),
+        N_("DPad Up"),
+        N_("DPad Down"),
+        N_("DPad Left"),
+        N_("DPad Right"),
     };
 
     // Must match g_keyboard_scancode_map[15:]. Each axis requires
     // two keys for the positive and negative direction with the
     // exception of the triggers, which only require one each.
     static constexpr const char *keyboard_stick_index_to_name_map[10] = {
-        "Left Stick Up",
-        "Left Stick Left",
-        "Left Stick Right",
-        "Left Stick Down",
-        "Left Trigger",
-        "Right Stick Up",
-        "Right Stick Left",
-        "Right Stick Right",
-        "Right Stick Down",
-        "Right Trigger",
+        N_("Left Stick Up"),
+        N_("Left Stick Left"),
+        N_("Left Stick Right"),
+        N_("Left Stick Down"),
+        N_("Left Trigger"),
+        N_("Right Stick Up"),
+        N_("Right Stick Left"),
+        N_("Right Stick Right"),
+        N_("Right Stick Down"),
+        N_("Right Trigger"),
     };
 
     // Must match controller axis map below.
     static constexpr const char *gamepad_axis_index_to_name_map[6] = {
-        "Left Stick Axis X",
-        "Left Stick Axis Y",
-        "Right Stick Axis X",
-        "Right Stick Axis Y",
-        "Left Trigger Axis",
-        "Right Trigger Axis",
+        N_("Left Stick Axis X"),
+        N_("Left Stick Axis Y"),
+        N_("Right Stick Axis X"),
+        N_("Right Stick Axis Y"),
+        N_("Left Trigger Axis"),
+        N_("Right Trigger Axis"),
     };
 
     bool is_keyboard = state->type == INPUT_DEVICE_SDL_KEYBOARD;
@@ -651,20 +651,20 @@ void MainMenuInputView::PopulateTableController(ControllerState *state)
         ImGui::TableSetColumnIndex(0);
 
         if (i < num_face_buttons) {
-          ImGui::Text("%s", face_button_index_to_name_map[i]);
+          ImGui::Text("%s", _(face_button_index_to_name_map[i]));
         } else {
-          ImGui::Text("%s", axis_index_to_name_map[i - num_face_buttons]);
+          ImGui::Text("%s", _(axis_index_to_name_map[i - num_face_buttons]));
         }
 
         // Button Binding Column
         ImGui::TableSetColumnIndex(1);
 
         if (m_rebinding && m_rebinding->GetTableRow() == i) {
-            ImGui::Text("Press a key to rebind");
+            ImGui::Text("%s", _("Press a key to rebind"));
             continue;
         }
 
-        const char *remap_button_text = "Invalid";
+        const char *remap_button_text = _("Invalid");
         if (is_keyboard) {
           // g_keyboard_scancode_map includes both face buttons and axis buttons.
             int keycode = *(g_keyboard_scancode_map[i]);
